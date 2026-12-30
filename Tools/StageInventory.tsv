@@ -1,0 +1,203 @@
+profile	group	name
+default	Read	pcap, borrowed
+default	Read	pcapng, borrowed
+default	Read	pcap, copied
+default	Read	pcap, async sequence
+default	Read	libpcap, async sequence
+default	Write	pcap
+default	Write	pcapng
+default	Filter	BPF, traffic mix
+default	StackDecoder	ARP
+default	StackDecoder	TCP ACK, IPv4
+default	StackDecoder	TCP ACK, IPv6
+default	StackDecoder	TCP ACK, VLAN
+default	StackDecoder	TCP data, 1428 B
+default	StackDecoder	TLS ClientHello
+default	StackDecoder	DNS query
+default	StackDecoder	DNS response
+default	StackDecoder	QUIC data, 1221 B
+default	StackDecoder	QUIC Initial
+default	StackDecoder	ICMP echo
+default	StackDecoder	VXLAN, inner TCP
+default	StackDecoder	TCP ACK, IPv4, new stack each time
+default	StackDecoder	TCP ACK, IPv4, stack copied to an array
+default	Packet.decode	ARP
+default	Packet.decode	TCP ACK, IPv4
+default	Packet.decode	TCP ACK, IPv6
+default	Packet.decode	TCP ACK, VLAN
+default	Packet.decode	TCP data, 1428 B
+default	Packet.decode	TLS ClientHello
+default	Packet.decode	DNS query
+default	Packet.decode	DNS response
+default	Packet.decode	QUIC data, 1221 B
+default	Packet.decode	QUIC Initial
+default	Packet.decode	ICMP echo
+default	Packet.decode	VXLAN, inner TCP
+default	Packet	find TCP layer, TCP ACK, IPv4
+default	Packet	connection key, TCP ACK, IPv4
+default	Packet	verify checksums, TCP ACK, IPv4
+default	Packet	serialize, TCP ACK, IPv4
+default	Packet	find TCP layer, VXLAN, inner TCP
+default	Packet	connection key, VXLAN, inner TCP
+default	Packet	verify checksums, VXLAN, inner TCP
+default	Packet	serialize, VXLAN, inner TCP
+default	Flow	connection key, IPv4
+default	Flow	table update, IPv4
+default	Flow	Community ID, IPv4
+default	Flow	connection key, IPv6
+default	Flow	table update, IPv6
+default	Flow	Community ID, IPv6
+default	Checksum	verify IPv4 header
+default	Checksum	verify TCP, 1428 B
+default	Serialize	Ethernet/IPv4/TCP, 1428 B
+default	IP defragmentation	4 KB datagram, per fragment
+default	IP defragmentation	not a fragment
+default	TCP reassembly	in order, per segment
+default	TCP reassembly	every other segment late, per segment
+default	TCP reassembly	4096 flows, per segment
+default	TCP reassembly	connections, 4096 flows, per segment
+default	Stream assembly	HTTP responses, 20 KB, per segment
+default	Stream assembly	HTTP requests, pipelined, per segment
+default	Stream assembly	TLS ClientHello, per segment
+default	Stream assembly	TLS certificates, per segment
+default	Stream assembly	TLS bulk data, per segment
+default	Stream assembly	SSH handshake, per segment
+default	Stream assembly	unknown protocol, all three, per segment
+default	HTTP	parse request head
+default	HTTP	JA4H
+default	HTTP	HPACK request
+default	HTTP	HPACK response, Huffman
+default	TLS	JA3
+default	TLS	JA4
+default	TLS	JA4S
+default	TLS	parse certificate
+default	TLS	certificate SHA-256
+default	TLS	JA4X
+default	SSH	parse KEXINIT
+default	SSH	HASSH
+default	Pipeline, traffic mix, per packet	read
+default	Pipeline, traffic mix, per packet	+ decode
+default	Pipeline, traffic mix, per packet	+ checksums
+default	Pipeline, traffic mix, per packet	+ flow table
+default	Pipeline, traffic mix, per packet	+ defragment
+default	Pipeline, traffic mix, per packet	+ TCP and streams
+default	Pipeline, traffic mix, per packet	+ fingerprints
+default	Pipeline, traffic mix, per packet	+ write
+decode	Decode mix	All (20000)
+decode	Decode mix	ARP (48)
+decode	Decode mix	DNS query (626)
+decode	Decode mix	DNS response (619)
+decode	Decode mix	Payload (74)
+decode	Decode mix	QUIC (191)
+decode	Decode mix	TCP (6575)
+decode	Decode mix	TCP payload (6517)
+decode	Decode mix	TLS client (391)
+decode	Decode mix	TLS server (384)
+decode	Decode mix	UDP payload (4575)
+dispatch	Dispatch	HTTP rejected
+dispatch	Dispatch	HTTP queue
+dispatch	Dispatch	HTTP paired
+dispatch	Dispatch	HTTP partial
+dispatch	Dispatch	HTTP pipeline
+streams	Transport	Mixed
+streams	Composite	None
+streams	Composite	HTTP
+streams	Composite	TLS
+streams	Composite	HTTP TLS
+streams	Composite	SSH
+streams	Composite	HTTP SSH
+streams	Composite	TLS SSH
+streams	Composite	All
+streams	Composite	No body
+streams	Composite	Returned arrays
+streams	Transport	ACK only
+streams	Transport	Ordered
+streams	Transport	Reordered borrowed
+streams	Transport	Reordered owned
+streams	SSH identification	SSH banner
+streams	SSH identification	TLS hello
+streams	SSH identification	HTTP request
+streams	SSH identification	HTTP 1428
+streams	SSH identification	HTTP 2856
+streams	SSH identification	HTTP 4284
+selection	Decode and assemble	Full
+selection	Decode and assemble	Defer TLS
+selection	Decode and assemble	DNS and TLS
+selection	Decode and assemble	DNS only
+selection	Decode and assemble	No packet applications
+selection	Decode and assemble	Direct capture
+selection	Full	+ decode
+selection	Full	+ TCP and streams
+selection	Full	+ write
+selection	Defer TLS	+ decode
+selection	Defer TLS	+ TCP and streams
+selection	Defer TLS	+ write
+selection	DNS and TLS	+ decode
+selection	DNS and TLS	+ TCP and streams
+selection	DNS and TLS	+ write
+selection	DNS only	+ decode
+selection	DNS only	+ TCP and streams
+selection	DNS only	+ write
+selection	No packet applications	+ decode
+selection	No packet applications	+ TCP and streams
+selection	No packet applications	+ write
+tls	TLS packet	ClientHello
+tls	TLS stream	ClientHello
+tls	TLS packet	Hello + data
+tls	TLS stream	Hello + data
+tls	TLS packet	Split handshake
+tls	TLS stream	Split handshake
+tls	TLS packet	Server flight
+tls	TLS stream	Server flight
+tls	TLS packet	Four records
+tls	TLS stream	Four records
+tls	ClientHello body	Mixed fixture
+tls	ClientHello body	Short SNI
+tls	ClientHello body	Ciphers 1
+tls	ClientHello body	Ciphers 16
+tls	ClientHello body	Ciphers 64
+tls	ClientHello body	ALPN 1
+tls	ClientHello body	ALPN 2
+tls	ClientHello body	ALPN 3
+tls	ClientHello body	ALPN 4
+tls	ClientHello body	ALPN 8
+tls	ClientHello body	Extensions 24
+tls	ClientHello body	Extensions 25
+tls	ClientHello body	Extensions 48
+io	Encode	pcap
+io	Write	pcap
+io	Read and write	pcap
+io	Encode	pcapng
+io	Write	pcapng
+io	Read and write	pcapng
+io	Internet sum	20 B
+io	Internet sum	32 B
+io	Internet sum	64 B
+io	Internet sum	128 B
+io	Internet sum	511 B
+io	Internet sum	1460 B
+io	Internet sum	9000 B
+io	Internet sum	262145 B
+scale	Components	Ordered writer
+scale	Components	Partition 4
+scale	Scale	Serial
+scale	Scale	1 + writer
+scale	Scale	2 + writer
+scale	Scale	3 + writer
+scale	Scale	4 + writer
+scale	Scale	6 + writer
+scale	Scale	8 + writer
+scale	Scale	4 + writer skew
+parallel	Bounded	Serial
+parallel	Bounded	1
+parallel	Bounded	2
+parallel	Bounded	3
+parallel	Bounded	4
+parallel	Bounded	6
+parallel	Bounded	8
+parallel	Bounded	4 general
+parallel	Bounded	4 static
+parallel	Bounded	4 depth 1
+native	Bounded	Serial
+native	Bounded	pcap_next_ex
+native	Bounded	pcap_dispatch
