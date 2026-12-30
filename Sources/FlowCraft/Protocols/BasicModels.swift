@@ -48,7 +48,7 @@ struct SampleModel: ProtocolModel {
     if let analyzer { out.expect(ExpectedTransaction(analyzer, .ok)) }
   }
 
-  static let all: [SampleModel] = streams + handshakes + datagrams
+  static let all: [SampleModel] = streams + datagrams
 
   private static let streams = EnterpriseStream.allCases.map { stream in
     SampleModel(
@@ -56,17 +56,6 @@ struct SampleModel: ProtocolModel {
       analyzer: stream == .redis ? "redis" : nil
     ) { session in
       try stream.flights(session: UInt16(session & 0x7fff)).map { ($0.server, $0.bytes) }
-    }
-  }
-
-  private static let handshakes = [
-    ("tls", Handshake.tls), ("https12", .https12), ("https13", .https13), ("ssh", .ssh),
-    ("ssh-session", .sshSession),
-  ].map { name, handshake in
-    SampleModel(
-      name: name, port: handshake.port, transport: .tcp, analyzer: handshake.port == 22 ? "ssh" : "tls"
-    ) { session in
-      try handshake.flights(session: session).map { ($0.server, $0.bytes) }
     }
   }
 

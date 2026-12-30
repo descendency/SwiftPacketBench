@@ -3,8 +3,8 @@
 
 Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
-Runs `swiftbeat logs` on two example captures and checks conn.log, http.log and dns.log field by
-field, and the presence of ssl.log and ssh.log records. Names follow Zeek, whose log format SwiftBeat
+Runs `swiftbeat logs` on two example captures and checks conn.log, http.log, dns.log, ssl.log and
+ssh.log field by field. Names follow Zeek, whose log format SwiftBeat
 uses. Differences are grouped by kind, and any difference gives exit status 1.
 """
 
@@ -114,6 +114,20 @@ def dns_rows(flow):
                    "answers": int(rest.split()[0]) if rest else 0}
 
 
+LOGGED = {
+    "tls": ("version", "cipher", "server_name", "next_protocol", "ja3", "ja3s", "subject", "issuer"),
+    "ssh": ("client", "server", "hassh", "hasshServer"),
+}
+
+
+def field_rows(flow, kind):
+    for item in flow["transactions"]:
+        if item["kind"] == kind:
+            values = item.get("fields")
+            # Samples of other protocols have no values to compare.
+            yield {name: values.get(name) for name in LOGGED[kind]} if values else {}
+
+
 def compare(truth, folder):
     flows = read(truth)
     differences = Differences()
@@ -148,9 +162,8 @@ def compare(truth, folder):
                   "answers": len(item.get("answers") or [])} for item in mine["dns"]]
         check_rows("dns.log", flow, dns_rows(flow), found, differences)
         for log, kind in (("ssl", "tls"), ("ssh", "ssh")):
-            wanted = sum(item["kind"] == kind for item in flow["transactions"])
-            if len(mine[log]) != wanted:
-                differences.add(f"{log}.log records", flow, wanted, len(mine[log]))
+            found = [{name: item.get(name) for name in LOGGED[kind]} for item in mine[log]]
+            check_rows(f"{log}.log", flow, field_rows(flow, kind), found, differences)
     unmatched = {"name": "none", "id": "-"}
     for row in (row for rows in connections.values() for row in rows):
         differences.add("conn.log extra record", unmatched, None, row)

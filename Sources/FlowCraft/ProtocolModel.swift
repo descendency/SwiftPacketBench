@@ -59,6 +59,7 @@ public struct ConversationBuilder {
     self.server = server
     self.shape = shape
     conversation = Conversation(model.transport, serverPort: model.port)
+    conversation.protocol = model.name
   }
 
   mutating func add(_ index: Int) throws {
@@ -83,7 +84,12 @@ public struct ConversationBuilder {
     conversation.transactions.append(transaction)
   }
   mutating func cover(_ names: String...) { conversation.behaviours.formUnion(names) }
+  mutating func cover(_ names: [String]) { conversation.behaviours.formUnion(names) }
+  mutating func logKey(_ line: String) { conversation.keyLog.append(line) }
 
+  /// For models whose cases hold a whole connection.
+  mutating func exchanges() -> Int { Int(shape.exchanges.sample(&rng)) }
+  mutating func pause() -> UInt64 { shape.thinkMicroseconds.sample(&rng) }
   mutating func upSize() -> Int { Int(shape.up.sample(&rng)) }
   mutating func downSize() -> Int { Int(shape.down.sample(&rng)) }
   mutating func pick<T>(_ items: [T]) -> T { items[Int(rng.next() % UInt64(items.count))] }
@@ -95,7 +101,7 @@ public struct ConversationBuilder {
 /// Every protocol that a profile or script can name.
 public enum ProtocolCatalog {
   public static let models: [any ProtocolModel] =
-    [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), OpaqueModel(), OpaqueModel(transport: .udp)]
+    [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), TLSModel(), SSHModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
     + SampleModel.all
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })

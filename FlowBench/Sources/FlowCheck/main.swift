@@ -39,6 +39,8 @@ struct Report: Encodable {
   let flows, editedFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
+  /// Known shortcomings of SwiftFlow, with the number of transactions.
+  let gaps: [String: Int]
   let seconds: Double
   let peakMemoryMiB: Int
 }
@@ -125,7 +127,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
       Report(
         workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
-        edited: verifier.edited,
+        edited: verifier.edited, gaps: verifier.gaps,
         seconds: seconds, peakMemoryMiB: peak))
   }
   return reports

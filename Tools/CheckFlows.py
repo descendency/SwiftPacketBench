@@ -5,10 +5,10 @@ Usage: CheckFlows.py flows.pcap flows.jsonl
        CheckFlows.py swift-packet-bench
 
 The second form generates the example flows, checks them twice for identical bytes, and then damages
-them to prove that this checker notices. Requires the Python packages h11 and dnspython.
+them to prove that this checker notices. Requires the Python packages h11, dnspython and cryptography.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
-Every behaviour that a flow claims must be visible in its bytes.
+FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message. Every behaviour that a flow claims must be visible in its bytes.
 """
 
 import base64
@@ -31,6 +31,8 @@ import dns.flags
 import dns.message
 import dns.rdatatype
 import h11
+
+import FlowSecrets
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
 
@@ -565,7 +567,14 @@ def check_flow(flow, proven):
     if truth["transport"] == "tcp":
         client, server, marks = streams(flow)
     kinds = {item["kind"] for item in truth["transactions"]}
-    if kinds == {"http"}:
+    if truth.get("protocol") in ("tls", "ssh") and (client or server):
+        kind = truth["protocol"]
+        read_stream = FlowSecrets.check_tls if kind == "tls" else FlowSecrets.check_ssh
+        try:
+            seen, found = read_stream(client, server, marks, truth.get("keyLog", []))
+        except FlowSecrets.Bad as error:
+            raise Mismatch(str(error)) from error
+    elif kinds == {"http"}:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
     elif kinds == {"dns"}:
@@ -599,12 +608,19 @@ def damage(capture, truth, folder):
         changed = bytearray(data)
         copies = json.loads(json.dumps(rows))
         row = generator.choice([row for row in copies if row["transactions"]])
-        if number % 3 == 0:
+        if number % 4 == 3:
+            # One wrong digit in a secret must break the decryption.
+            row = generator.choice([row for row in copies if row.get("keyLog")])
+            place = generator.randrange(len(row["keyLog"]))
+            line = row["keyLog"][place]
+            row["keyLog"][place] = line[:-1] + ("0" if line[-1] != "0" else "1")
+        elif number % 4 == 0:
             start, size = generator.choice(packets)
             changed[start + generator.randrange(14, size)] ^= 1 << generator.randrange(8)
-        elif number % 3 == 1:
+        elif number % 4 == 1:
             row["behaviours"].append(
-                "range.multiple" if row["transactions"][0]["kind"] == "http" else "class.CH")
+                {"http": "range.multiple", "dns": "class.CH", "tls": "extension.heartbeat",
+                 "ssh": "auth.gssapi"}[row["transactions"][0]["kind"]])
             if len(set(row["behaviours"])) != len(row["behaviours"]):
                 row["behaviours"].append("nothing")
         else:

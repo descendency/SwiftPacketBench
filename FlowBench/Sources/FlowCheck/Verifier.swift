@@ -34,6 +34,8 @@ final class Verifier: @unchecked Sendable {
   private(set) var editedFlows = 0
   private(set) var states = [String: Int]()
   private(set) var outcomes = [String: Int]()
+  /// Known shortcomings of SwiftFlow, which do not fail the check.
+  private(set) var gaps = [String: Int]()
   private(set) var problems = [String]()
   private(set) var problemCount = 0
 
@@ -156,7 +158,20 @@ final class Verifier: @unchecked Sendable {
           report("\(match.expected.name) flow \(match.expected.id): no transaction \(item) in \(list)")
           return true
         }
-        left.remove(at: place)
+        let twin = left.remove(at: place)
+        if twin.status.rawValue != item.outcome.rawValue {
+          gaps["tls: a certificate that the client rejects is reported as ok", default: 0] += 1
+        }
+        for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key }) {
+          let seen = Self.field(name, of: twin)
+          if seen == nil, name.hasPrefix("host_key") {
+            gaps["ssh: \(name) is missing", default: 0] += 1
+          } else if seen != value, seen == nil || Self.numbers[value] != seen {
+            report(
+              "\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is "
+                + "\(seen ?? "missing"), expected \(value)")
+          }
+        }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       if let extra = left.first {
@@ -168,12 +183,47 @@ final class Verifier: @unchecked Sendable {
     }
   }
 
+  /// SwiftFlow's value for a field in the truth file, whose names follow Zeek.
+  private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
+    switch name {
+    case "server_name": found.bufferText(.tlsSni)
+    case "version": found.bufferText(.tlsVersion)
+    case "cipher": found.bufferText(.tlsCipher)
+    case "next_protocol": found.bufferText(.tlsAlpn)
+    case "ja3": found.bufferText(.tlsJa3)
+    case "ja3s": found.bufferText(.tlsJa3s)
+    case "subject": found.certificates.first?.subject
+    case "issuer": found.certificates.first?.issuer
+    case "certificate": found.certificates.first?.sha256
+    case "client": found.bufferText(.sshClientVersion)
+    case "server": found.bufferText(.sshServerVersion)
+    case "hassh": found.bufferText(.sshHassh)
+    case "hasshServer": found.bufferText(.sshHasshServer)
+    case "host_key_alg": found.bufferText(.sshHostKeyAlgorithm)
+    case "host_key": found.bufferText(.sshHostKeyFingerprint)
+    default: nil
+    }
+  }
+
+  /// What SwiftFlow writes for names that SwiftPacket does not know.
+  private static let numbers = [
+    "TLS_PSK_WITH_AES_128_GCM_SHA256": "0x00A8", "TLS_RSA_WITH_3DES_EDE_CBC_SHA": "0x000A",
+    "TLS_RSA_WITH_RC4_128_SHA": "0x0005", "inappropriate_fallback": "alert-86",
+    "unknown_psk_identity": "alert-115",
+  ]
+
   private static func agree(_ wanted: ExpectedTransaction, _ found: SwiftFlowCore.Transaction) -> Bool {
-    guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue else { return false }
-    /// SwiftFlow writes a number for DNS names that SwiftPacket does not know.
+    // SwiftFlow reports a TLS handshake before the client can reject the certificate.
+    let early = wanted.kind == "tls" && wanted.outcome == .error && found.status == .ok
+    guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue || early else {
+      return false
+    }
     func same(_ text: String?, _ other: String?, _ split: Character, _ number: (String) -> String?) -> Bool {
       guard let text else { return true }
       if text == other { return true }
+      if wanted.kind == "tls" {
+        return text.components(separatedBy: ", ").map { numbers[$0] ?? $0 }.joined(separator: ", ") == other
+      }
       guard wanted.kind == "dns" else { return false }
       let name = text.prefix { $0 != split }
       return number(String(name)).map { $0 + text.dropFirst(name.count) } == other

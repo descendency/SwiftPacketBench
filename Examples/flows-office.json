@@ -383,79 +383,79 @@
       ]
     },
     {
-      "name": "tls",
+      "name": "secure-web",
       "protocol": "tls",
-      "servers": 4,
-      "weight": 100,
+      "servers": 40,
+      "weight": 2700,
       "shapes": [
         {
-          "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
-        }
-      ]
-    },
-    {
-      "name": "https12",
-      "protocol": "https12",
-      "servers": 4,
-      "weight": 600,
-      "shapes": [
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
         {
           "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
           "thinkMicroseconds": [1000, 2000]
         }
-      ]
-    },
-    {
-      "name": "https13",
-      "protocol": "https13",
-      "servers": 4,
-      "weight": 2000,
-      "shapes": [
-        {
-          "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
-        }
-      ]
+      ],
+      "external": true,
+      "endings": {
+        "closed": 900,
+        "closedByServer": 60,
+        "reset": 15,
+        "resetByServer": 10,
+        "refused": 8,
+        "unanswered": 5,
+        "abandoned": 2
+      }
     },
     {
       "name": "ssh",
       "protocol": "ssh",
-      "servers": 4,
-      "weight": 20,
+      "servers": 10,
+      "weight": 40,
       "shapes": [
         {
           "weight": 1,
           "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "up": {
+            "percentiles": [0, 90, 100],
+            "values": [100, 20000, 2000000]
+          },
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [20, 20000, 3000000]
+          },
+          "thinkMicroseconds": [100000, 20000000]
         }
-      ]
-    },
-    {
-      "name": "ssh-session",
-      "protocol": "ssh-session",
-      "servers": 4,
-      "weight": 20,
-      "shapes": [
-        {
-          "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
-        }
-      ]
+      ],
+      "endings": {
+        "closed": 90,
+        "reset": 4,
+        "resetByServer": 2,
+        "refused": 3,
+        "unanswered": 1
+      }
     },
     {
       "name": "ntp",

@@ -31,6 +31,11 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   public let ending: Conversation.Ending
   public let transactions: [ExpectedTransaction]
   public let behaviours: [String]
+  /// The protocol model, if one wrote the messages.
+  public let `protocol`: String?
+  /// Lines of a key log file that decrypt the connection. TLS follows the NSS format and SSH the
+  /// format of Wireshark.
+  public let keyLog: [String]?
 }
 
 struct FlowTally {
