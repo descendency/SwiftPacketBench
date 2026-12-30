@@ -59,6 +59,19 @@ struct DatagramCheck: Sendable {
       udp.last?.destinationPort == (reply ? clientPort : service)
     else { return false }
     switch app {
+    case .custom(let fixture):
+      if let sample = fixture as? InterfaceSample {
+        guard let counters = packet.layer(SFlow.self) else { return false }
+        return counters.version == 5 && counters.sequenceNumber == sample.sequence
+          && counters.sampleCount == 1 && counters.agentIPv4 == IPv4Address(192, 0, 2, 1)
+      }
+      guard let export = fixture as? FlowExport else { return true }
+      guard let flow = packet.layer(NetFlow.self), flow.version == 5,
+        flow.flowSequence == export.sequence, flow.records.count == 1,
+        let record = flow.records.first
+      else { return false }
+      return record.packetCount == export.packets && record.octetCount == export.octets
+        && record.destinationPort == 443 && record.proto == .tcp
     case .dns(let query):
       let name = query.name.hasSuffix(".") ? String(query.name.dropLast()) : query.name
       guard let dns = packet.layer(DNS.self) else { return false }
@@ -118,7 +131,7 @@ extension Workload {
       guard !transcripts.isEmpty else { continue }
       let packet = record.decoded(using: .standard)
       guard let tcp = packet.layer(TCP.self),
-        [22, 443].contains(tcp.sourcePort) || [22, 443].contains(tcp.destinationPort)
+        tcp.sourcePort != 80, tcp.destinationPort != 80
       else { continue }
       guard !tcp.rst else { throw BenchError.transcript }
       for delivery in engine.process(packet) {

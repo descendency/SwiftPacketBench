@@ -1,4 +1,6 @@
+import BenchScenarios
 import Foundation
+import SwiftPacket
 
 package func runCommand(_ arguments: [String]) async -> Int32 {
   if arguments == ["--help"] || arguments == ["-h"] {
@@ -7,6 +9,41 @@ package func runCommand(_ arguments: [String]) async -> Int32 {
   }
 
   do {
+    if arguments == ["interfaces"] {
+      for device in try Devices.all() {
+        print(
+          "\(device.name)  \(device.isUp ? "up" : "down")\(device.isLoopback ? "  loopback" : "")")
+      }
+      return 0
+    }
+    if arguments.first == "merge" {
+      guard arguments.count >= 4, let path = arguments.last else {
+        throw UsageError("Expected at least two input captures and a new output path")
+      }
+      var inputs = [PacketList]()
+      for input in arguments.dropFirst().dropLast() {
+        inputs.append(try await PacketList(data: Data(contentsOf: URL(fileURLWithPath: input))))
+      }
+      let result = try PacketList.merged(inputs)
+      try result.write(to: URL(fileURLWithPath: path))
+      print("Merged \(result.entries.count) packets from \(inputs.count) captures")
+      return 0
+    }
+    if arguments.first == "record" {
+      let recording = try Recording(Array(arguments.dropFirst()))
+      let count = try await recording.run()
+      print("Recorded \(count) packets")
+      return 0
+    }
+    if arguments.first == "replay" {
+      let report = try await Replay.run(Array(arguments.dropFirst()))
+      print(try jsonString(report))
+      return 0
+    }
+    if arguments.first == "inspect" {
+      try await Inspector.run(Array(arguments.dropFirst()))
+      return 0
+    }
     if arguments.first == "compare" {
       let options = try CompareArguments(Array(arguments.dropFirst()))
       let comparison = try Comparison(

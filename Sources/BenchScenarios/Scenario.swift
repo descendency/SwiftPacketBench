@@ -8,12 +8,15 @@ public struct Scenario: Sendable {
   }
   public enum Order: Sendable { case forward, reverse, missingLast }
   public enum Family: Sendable { case ipv4, ipv6, alternating }
-  public enum Service: Sendable {
+  public enum Service: String, Codable, Sendable {
     case http, tls, ssh, https12, https13, sshSession
+    case smtp, imap, pop3, ftp, ldap, smb, redis, mysql, postgres, http2, modbus, bgp
 
     var handshake: Handshake? {
       switch self {
-      case .http: return nil
+      case .http, .smtp, .imap, .pop3, .ftp, .ldap, .smb, .redis, .mysql, .postgres, .http2,
+        .modbus, .bgp:
+        return nil
       case .tls: return .tls
       case .ssh: return .ssh
       case .sshSession: return .sshSession

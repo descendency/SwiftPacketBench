@@ -33,6 +33,9 @@ let fixtures = [
     "encrypted", [4420, 507343, 242, 1, 0, 200, 160, 40],
     "aeb48ec14915e046c54badef7615cb4bcc01091ea3c86507817e3107c44bd1b5"),
   Fixture(
+    "enterprise", [2387, 294937, 240, 0, 110, 114, 64, 16],
+    "960aa6b1d5a05c01a21cf3c82e6ac2f626ebc147e35bc23c2119304637a52a8b"),
+  Fixture(
     "lan", [720, 134760, 242, 0, 0, 0, 0, 0],
     "28c50831ee17e68737735beb4657423a29cb164f9ceef6dd6c85c21f0c79eff1"),
 ]

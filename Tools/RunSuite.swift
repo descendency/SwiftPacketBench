@@ -1,4 +1,4 @@
-// Run all six workloads in separate processes, keeping raw CLI reports alongside
+// Run all seven workloads in separate processes, keeping raw CLI reports alongside
 // a Markdown table. Use a new directory so a previous baseline stays intact.
 import Foundation
 
@@ -57,7 +57,7 @@ func run(_ arguments: [String]) throws {
   let workers = [1, 2, 4, 6, 8]
   let repeats = 20
   var lines = [String]()
-  for preset in ["baseline", "stress", "mixed", "conversations", "encrypted", "lan"] {
+  for preset in ["baseline", "stress", "mixed", "conversations", "encrypted", "lan", "enterprise"] {
     let task = Process()
     let pipe = Pipe()
     task.executableURL = executable

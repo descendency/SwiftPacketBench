@@ -2,16 +2,17 @@ import Foundation
 
 extension Datagram {
   /// Matching server message for a benchmark request. UDP syslog is one-way.
-  public func response(clientPort: UInt16? = nil) throws -> Data? {
+  public func response(clientPort: UInt16? = nil, dnsAddress: String? = nil) throws -> Data? {
     switch self {
+    case .custom(let fixture): return try fixture.response(clientPort: clientPort)
     case .dns(let query):
       var data = try query.bytes()
       data[2] = 0x81
       data[3] = 0x80
       let address: [UInt8]
       switch query.type {
-      case 1: address = [192, 0, 2, 42]
-      case 28: address = try IP6.address("2001:db8::2a")
+      case 1: address = try octets(dnsAddress ?? "192.0.2.42")
+      case 28: address = try IP6.address(dnsAddress ?? "2001:db8::2a")
       default: return data  // NOERROR, no data for this type
       }
       data[7] = 1

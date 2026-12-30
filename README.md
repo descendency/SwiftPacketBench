@@ -1,6 +1,20 @@
 # SwiftPacketBench
 
-Generate deterministic Ethernet captures in Swift and replay them through the local SwiftPacket parallel pipeline. The default replay stays in memory. File readers use offline captures. No interface or capture privileges are needed.
+Generate deterministic Ethernet captures in Swift and replay them through the local SwiftPacket parallel pipeline. The default replay stays in memory. File readers use offline captures. The benchmark presets and replay run without capture privileges. The optional `record` command requires access to the selected live interface.
+
+Use the [SwiftFlow workday guide](FlowBench/README.md) to replay a multi-hour enterprise workload through serial and parallel engines and check each flow against its expected record. [Replay Scapy-authored traffic](ScapyParity.md#scapy-authored-flow-replay) to benchmark SwiftPacket and SwiftFlow on the same DNS, CoAP and HTTP capture.
+
+The [services profile](ScapyParity.md#enterprise-service-exchanges) adds twelve TCP exchanges. It requires the updated sibling SwiftPacket checkout. Use [native replay checks](ScapyParity.md#native-replay-and-reassembly-checks) to audit captured bytes and follow TCP streams.
+
+Use the [offline editor](ScapyParity.md#edit-and-reassemble-captures) to select sessions, change TCP payloads, reassemble datagrams and return a packet list to Scapy.
+
+See the [interactive console, reports and capture commands](ScapyParity.md#interactive-reports-and-python-console) for Scapy integration and live loopback checks.
+
+Start with the [enterprise workload and offline packet tools](ScapyParity.md) for a seeded traffic mix, expected flow records and independent Scapy verification.
+
+Use the [portable header catalog](ScapyParity.md#portable-header-catalog) to decode and encode fixed and variable fields, calibrated readings, UUIDs, nested and recursive records, counted lists and DCE/RPC NDR structures in Swift. [Edit a UDP fixture](ScapyParity.md#edit-an-application-datagram) in PacketLab and verify the rebuilt packet.
+
+Run the [compatibility verification suite](ScapyParity.md#verified-benchmark-coverage) to check the built binaries against Scapy and generate a JSON report.
 
 See [benchmark results and verification](BENCHMARKS.md) for measured throughput at 4,096 and 16,000 sessions and instructions to reproduce the runs.
 
@@ -16,7 +30,7 @@ swift Tools/VerifyReplacement.swift "$bin"
 
 ## Run
 
-Use Swift 6 and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline` (tested with 0.6.0 at 199a5b5). The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
+Use Swift 6 and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline`, a public `LayerType.allBuiltIn` and byte-exact serialization for TLS, DTLS, QUIC, SIP, NetFlow, sFlow and Linux SLL2. SwiftPacket 0.7.0 does not include the last two changes. The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
 
 ```sh
 swift test
@@ -27,6 +41,9 @@ swift run -c release swift-packet-bench --mixed 32 mixed.pcap
 swift run -c release swift-packet-bench --conversations 120 conversations.pcap
 swift run -c release swift-packet-bench --encrypted 120 encrypted.pcap
 swift run -c release swift-packet-bench --lan 120 lan.pcap
+swift run -c release swift-packet-bench --enterprise 120 --truth flows.json office.pcap
+swift run -c release swift-packet-bench replay office.pcap --workers 1,4 --repeat 3
+swift run -c release swift-packet-bench inspect office.pcap 'report office.html'
 ```
 
 On this Mac, the standalone Command Line Tools required an explicit Swift Testing macro path. The command below also keeps the test bundle outside synced folders, where Finder metadata can interfere with code signing.
@@ -95,7 +112,7 @@ swift Tools/RunSuite.swift "$bench" before
 swift Tools/RunSuite.swift "$bench" archived 4096 --reader dispatch --archive
 ```
 
-Supply a **new** directory. Each command runs the six presets sequentially in separate release processes, producing six JSON files and a linked `Summary.md` with median duration, p95 and packet rate. The optional session count defaults to 4,096. The runner uses 1, 2, 4, 6 and 8 workers with one warmup and 20 measured passes each. Optional `--reader`, `--archive` and `--unfused` flags apply to every preset. A failure leaves completed reports available for inspection. A full archive suite can write many gigabytes across temporary files.
+Supply a **new** directory. Each command runs the seven presets sequentially in separate release processes, producing seven JSON files and a linked `Summary.md` with median duration, p95 and packet rate. The optional session count defaults to 4,096. The runner uses 1, 2, 4, 6 and 8 workers with one warmup and 20 measured passes each. Optional `--reader`, `--archive` and `--unfused` flags apply to every preset. A failure leaves completed reports available for inspection. A full archive suite can write many gigabytes across temporary files.
 
 ### Compare SwiftPacket revisions
 
@@ -122,6 +139,7 @@ Positive percentages mean longer median elapsed time. A change from 10 ms to 11 
 | `--conversations` | 2,940 | 280,806 | 242 | 80 | 80 | 160 |
 | `--encrypted` | 4,420 | 507,343 | 242 | 0 | 200 | 160 |
 | `--lan` | 720 | 134,760 | 242 | 0 | 0 | 0 |
+| `--enterprise` (seed 1) | 2,387 | 294,937 | 240 | 110 | 114 | 64 |
 
 ## Build a packet
 
@@ -142,7 +160,7 @@ let bytes = try request.bytes()
 try capture.append(raw: bytes.prefix(30), originalLength: bytes.count)
 ```
 
-Layer order is checked at compile time. Address strings and packet size are checked during serialization. Ethernet II frames omit padding and FCS. Unfragmented IPv4 uses DF and a fixed 20-byte header. TCP has no options. Classic pcap records default to one microsecond apart starting at Unix time zero. Use `append(raw:originalLength:microseconds:)` to supply exact bytes or timestamps.
+Layer order is checked at compile time. Address strings and packet size are checked during serialization. Ethernet II frames omit padding and FCS. Unfragmented IPv4 uses DF and a fixed 20-byte header. TCP accepts up to 40 bytes of options padded to a multiple of four bytes. Classic pcap records default to one microsecond apart starting at Unix time zero. Use `append(raw:originalLength:microseconds:)` to supply exact bytes or timestamps.
 
 ## What the benchmark exercises
 
@@ -377,7 +395,7 @@ SPB_FIRST_CASE=42 SPB_CASES=1 swift test -c release --filter scenarioSweep
 
 The scenario sweep runs eight cases by default. Each case mixes all six TCP services with varied retransmissions, delivery order, IPv4 fragment boundaries, missing fragments, malformed probes, sequence numbers, IP family, application replies, teardown and pipeline scheduling. To replay a failure use its reported case number with `SPB_CASES=1`.
 
-The standalone matrix runs the built CLI as a subprocess. It checks the SHA-256 and exact totals of six fixed 120-session captures, then validates each sample's worker distribution, batch count and outstanding batch limit. Review changes to the wire bytes before updating the constants in `Tools/VerifyMatrix.swift`.
+The standalone matrix runs the built CLI as a subprocess. It checks the SHA-256 and exact totals of seven fixed 120-session captures, then validates each sample's worker distribution, batch count and outstanding batch limit. Review changes to the wire bytes before updating the constants in `Tools/VerifyMatrix.swift`.
 
 ```sh
 swift build -c release
@@ -387,6 +405,6 @@ swift Tools/VerifyMatrix.swift "$bench" --full --all-readers
 swift Tools/VerifyMatrix.swift "$bench" --all-readers --archive
 ```
 
-The quick matrix performs 48 replays. The full matrix tries 1, 2, 3, 4, 6 and 8 workers, eight batch sizes from 1 through 65,536, queue depths 1, 2 and 4, both fused settings and two repeats. It performs 3,456 replays in memory or 13,824 with `--all-readers`. Add `--archive` to repeat a matrix with writing and synchronization enabled. Use `--pause-ms N` to space out process launches during a soak. Matrix runs check correctness. Collect performance numbers separately on an otherwise idle machine.
+The quick matrix performs 56 replays. The full matrix tries 1, 2, 3, 4, 6 and 8 workers, eight batch sizes from 1 through 65,536, queue depths 1, 2 and 4, both fused settings and two repeats. It performs 4,032 replays in memory or 16,128 with `--all-readers`. Add `--archive` to repeat a matrix with writing and synchronization enabled. Use `--pause-ms N` to space out process launches during a soak. Matrix runs check correctness. Collect performance numbers separately on an otherwise idle machine.
 
 This tool operates offline and does not send traffic, sniff interfaces, implement TCP congestion control or simulate wall-clock network delays.

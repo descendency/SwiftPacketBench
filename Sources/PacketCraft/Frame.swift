@@ -56,7 +56,7 @@ public enum Segment: Sendable {
   case udp(src: UInt16, dst: UInt16)
   case tcp(
     src: UInt16, dst: UInt16, seq: UInt32 = 0, ack: UInt32 = 0,
-    flags: Flags = .syn, window: UInt16 = 65535)
+    flags: Flags = .syn, window: UInt16 = 65535, options: Data = Data())
 }
 
 public struct IPv4Frame: Sendable {
@@ -102,12 +102,16 @@ extension Segment {
       checksumOffset = 6
       guard payload.count <= limit - 8 else { throw CraftError.oversizedPacket }
       transport = be(src) + be(dst) + be(UInt16(8 + payload.count)) + [0, 0]
-    case .tcp(let src, let dst, let seq, let ack, let flags, let window):
+    case .tcp(let src, let dst, let seq, let ack, let flags, let window, let options):
       proto = 6
       checksumOffset = 16
-      guard payload.count <= limit - 20 else { throw CraftError.oversizedPacket }
+      guard options.count <= 40, options.count.isMultiple(of: 4) else {
+        throw CraftError.invalidFixture
+      }
+      guard payload.count <= limit - 20 - options.count else { throw CraftError.oversizedPacket }
       transport = be(src) + be(dst) + be(seq) + be(ack)
-      transport += [0x50, flags.rawValue] + be(window) + [0, 0, 0, 0]
+      transport += [UInt8(5 + options.count / 4) << 4, flags.rawValue] + be(window) + [0, 0, 0, 0]
+      transport += options
     }
     transport += payload
     let length = UInt16(transport.count)

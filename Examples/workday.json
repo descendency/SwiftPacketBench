@@ -1,0 +1,17 @@
+{
+  "services": ["http", "http", "http", "https13", "https12", "sshSession"],
+  "applications": ["dns", "dns", "dns", "ntp", "syslog", "sflow", "netflow5", "sip", "coap"],
+  "concurrency": 16,
+  "startSpread": 500000,
+  "replyJitter": 22000,
+  "httpResponseSizes": [256, 1024, 4096, 8192],
+  "activity": {
+    "clientsPerFamily": 16,
+    "servers": 4,
+    "requestsPerConnection": 4,
+    "thinkMicroseconds": 1500000,
+    "waveGapMicroseconds": 300000000,
+    "burstEvery": 6,
+    "linkMbps": 10
+  }
+}
