@@ -1,0 +1,56 @@
+{
+  "clients": 200,
+  "meanGapMicroseconds": 20000,
+  "ipv6Percent": 25,
+  "roundTripMicroseconds": [200, 40000],
+  "services": [
+    {
+      "name": "http",
+      "protocol": "http",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 8],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "dns",
+      "protocol": "dns",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 8],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "dns-tcp",
+      "protocol": "dns-tcp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 8],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    }
+  ]
+}

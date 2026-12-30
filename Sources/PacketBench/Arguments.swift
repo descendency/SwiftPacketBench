@@ -54,6 +54,10 @@ struct Arguments {
            swift-packet-bench record INTERFACE "BPF" MAX_PACKETS SECONDS new.pcap
            swift-packet-bench replay file.pcap [--workers LIST] [--repeat N] [--warmup N]
                [--batch-size N] [--in-flight N] [--unfused] (JSON output)
+           swift-packet-bench flows --profile FILE --count N [--script FILE] [--seed N]
+               [--truth new.jsonl] [--json] [new.pcap]
+           swift-packet-bench flows --script FILE --packets (list the packets to edit)
+           swift-packet-bench flows --protocols (list protocols and their cases)
            swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng
            swift-packet-bench inspect file.pcap [command ...]
            swift-packet-bench compare before.json after.json [--max-slowdown PERCENT] [--json]

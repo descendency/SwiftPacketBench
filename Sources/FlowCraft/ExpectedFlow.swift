@@ -1,0 +1,61 @@
+import Foundation
+import PacketCraft
+
+/// What a correct flow monitor should report for one connection.
+public struct ExpectedFlow: Codable, Equatable, Sendable {
+  public struct Totals: Codable, Equatable, Sendable {
+    public var packets = 0
+    /// Captured or truncated, frames count at their original length.
+    public var frameBytes = 0
+    public var payloadBytes = 0
+  }
+
+  public let id: UInt64
+  /// The service from the profile, or the name of a scripted connection.
+  public let name: String
+  public let scripted: Bool
+  /// True when packet edits may change the reported state and transactions.
+  public let edited: Bool
+  public let transport: Conversation.Transport
+  public let client, server: String
+  public let clientPort, serverPort: UInt16
+  public let firstMicrosecond: UInt64
+  public var lastMicrosecond: UInt64
+  /// The second FIN or the first RST.
+  public var closeMicrosecond: UInt64?
+  public var fromClient = Totals()
+  public var fromServer = Totals()
+  /// The part of the totals that follows the close, such as the last acknowledgment.
+  public var clientAfterClose = Totals()
+  public var serverAfterClose = Totals()
+  public let ending: Conversation.Ending
+  public let transactions: [ExpectedTransaction]
+  public let behaviours: [String]
+}
+
+struct FlowTally {
+  var flow: ExpectedFlow
+  private var clientFIN = false
+  private var serverFIN = false
+
+  init(_ flow: ExpectedFlow) { self.flow = flow }
+
+  mutating func note(_ step: PacketStep, flags: Flags, payload: Int, frame: Int, packets: Int) {
+    func add(_ totals: inout ExpectedFlow.Totals) {
+      totals.packets += packets
+      totals.frameBytes += frame
+      totals.payloadBytes += payload
+    }
+    flow.lastMicrosecond = max(flow.lastMicrosecond, step.time)
+    if step.fromServer { add(&flow.fromServer) } else { add(&flow.fromClient) }
+    if flow.closeMicrosecond != nil {
+      if step.fromServer { add(&flow.serverAfterClose) } else { add(&flow.clientAfterClose) }
+      return
+    }
+    guard flow.transport == .tcp else { return }
+    if flags.contains(.fin) {
+      if step.fromServer { serverFIN = true } else { clientFIN = true }
+    }
+    if flags.contains(.rst) || (clientFIN && serverFIN) { flow.closeMicrosecond = step.time }
+  }
+}

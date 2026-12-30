@@ -1,0 +1,166 @@
+{
+  "connections": [
+    {
+      "name": "web-sequence",
+      "startMicrosecond": 0,
+      "client": "10.9.0.10",
+      "clientPort": 40000,
+      "server": "10.9.1.1",
+      "protocol": "http",
+      "cases": [
+        "get",
+        "post.form",
+        "status.404",
+        "close.header"
+      ]
+    },
+    {
+      "name": "exact-bytes",
+      "startMicrosecond": 100000,
+      "client": "10.9.0.11",
+      "clientPort": 40001,
+      "server": "10.9.1.1",
+      "serverPort": 80,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /exact HTTP/1.1\r\nHost: test\r\n\r\n",
+          "segments": [
+            10,
+            12
+          ]
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone",
+          "pauseMicroseconds": 1500
+        }
+      ],
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /exact",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "repeated-segment",
+      "startMicrosecond": 200000,
+      "client": "10.9.0.12",
+      "clientPort": 40002,
+      "server": "10.9.1.1",
+      "serverPort": 9000,
+      "messages": [
+        {
+          "from": "client",
+          "fill": 4000
+        },
+        {
+          "from": "server",
+          "text": "received"
+        }
+      ],
+      "edits": [
+        {
+          "packet": 4,
+          "action": "duplicate",
+          "microseconds": 300
+        }
+      ]
+    },
+    {
+      "name": "reordered",
+      "startMicrosecond": 300000,
+      "client": "10.9.0.13",
+      "clientPort": 40003,
+      "server": "10.9.1.1",
+      "serverPort": 9000,
+      "messages": [
+        {
+          "from": "client",
+          "fill": 4000
+        },
+        {
+          "from": "server",
+          "text": "received"
+        }
+      ],
+      "edits": [
+        {
+          "packet": 3,
+          "action": "moveAfter",
+          "target": 4
+        }
+      ]
+    },
+    {
+      "name": "bad-checksum",
+      "startMicrosecond": 400000,
+      "client": "10.9.0.14",
+      "clientPort": 40004,
+      "server": "10.9.1.1",
+      "serverPort": 9000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "hello"
+        },
+        {
+          "from": "server",
+          "text": "world"
+        }
+      ],
+      "edits": [
+        {
+          "packet": 3,
+          "action": "duplicate",
+          "microseconds": 5,
+          "checksum": "transport",
+          "text": "jello"
+        }
+      ]
+    },
+    {
+      "name": "fragments",
+      "startMicrosecond": 500000,
+      "client": "10.9.0.15",
+      "clientPort": 40005,
+      "server": "10.9.1.2",
+      "serverPort": 7000,
+      "transport": "udp",
+      "messages": [
+        {
+          "from": "client",
+          "fill": 3000
+        },
+        {
+          "from": "server",
+          "text": "ok"
+        }
+      ],
+      "edits": [
+        {
+          "packet": 0,
+          "action": "fragment",
+          "bytes": 576
+        }
+      ]
+    },
+    {
+      "name": "port-scan",
+      "startMicrosecond": 1000000,
+      "client": "10.9.0.66",
+      "clientPort": 41000,
+      "server": "10.9.1.1",
+      "serverPort": 1,
+      "ending": "refused",
+      "repeat": {
+        "count": 100,
+        "everyMicroseconds": 1000,
+        "serverPortStep": 1
+      }
+    }
+  ]
+}
