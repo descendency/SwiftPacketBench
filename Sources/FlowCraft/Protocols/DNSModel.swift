@@ -635,7 +635,7 @@ struct DNSModel: ProtocolModel {
           "dns", request: "TXT large.\(zone)", response: "NOERROR, 30 answer(s)", .ok)
       ]
       retry.behaviours = ["truncated.retry"]
-      out.followUps.append((out.conversation.messages.count - 1, retry))
+      out.followUps.append(.init(message: out.lastMessage, conversation: retry))
     },
   ]
 

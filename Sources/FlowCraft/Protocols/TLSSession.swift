@@ -154,6 +154,8 @@ struct TLSOptions {
   var silent = false
   var falseStart = false
   var close = Close.both
+  /// Messages to encrypt in place of web requests.
+  var script: [Message]?
 }
 
 /// One direction of the record layer.
@@ -235,12 +237,16 @@ struct TLSSession {
   private var sessionID = [UInt8]()
   private var verifyData = (client: [UInt8](), server: [UInt8]())
   private var wantsPause: UInt64 = 0
+  private var places = [Int]()
 
-  static func write(_ options: TLSOptions, _ out: inout ConversationBuilder) throws {
+  /// Returns where each message of the script went.
+  @discardableResult
+  static func write(_ options: TLSOptions, _ out: inout ConversationBuilder) throws -> [Int] {
     var session = TLSSession(options, out)
     if options.version == 0x0304 { try session.modern() } else { try session.classic() }
     session.flush()
     out = session.out
+    return session.places
   }
 
   private init(_ options: TLSOptions, _ out: ConversationBuilder) {
@@ -1012,13 +1018,27 @@ struct TLSSession {
     try send(true, Kind.data, response(0))
   }
 
-  private mutating func finish() throws {
+  private mutating func browse() throws {
     for number in 0..<min(out.exchanges(), 200) {
       if number > 0 {
         flush()
         wantsPause = out.pause()
       }
       try exchange()
+    }
+  }
+
+  private mutating func finish() throws {
+    if let script = options.script {
+      for message in script {
+        flush()
+        wantsPause = message.pauseMicroseconds
+        places.append(out.conversation.messages.count)
+        try send(message.fromServer, Kind.data, message.content.bytes)
+      }
+      flush()
+    } else {
+      try browse()
     }
     if options.padding > 0 { out.cover("record.padding") }
     if options.close != .neither { try alert(false, 0, fatal: false) }

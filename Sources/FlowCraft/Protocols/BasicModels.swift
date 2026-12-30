@@ -50,7 +50,10 @@ struct SampleModel: ProtocolModel {
 
   static let all: [SampleModel] = streams + datagrams
 
-  private static let streams = EnterpriseStream.allCases.map { stream in
+  /// Protocols with a model of their own.
+  private static let modelled: Set<EnterpriseStream> = [.smtp, .imap, .pop3, .ftp]
+
+  private static let streams = EnterpriseStream.allCases.filter { !modelled.contains($0) }.map { stream in
     SampleModel(
       name: stream.rawValue, port: stream.port, transport: .tcp,
       analyzer: stream == .redis ? "redis" : nil

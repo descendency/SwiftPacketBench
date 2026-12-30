@@ -173,6 +173,9 @@ class TLS:
         self.certificates = []
         self.alerts = []
         self.data = [b"", b""]
+        # The same bytes in order, for protocols that start in clear text.
+        self.turns = []
+        self.web = True
         self.requested = False
         self.early = None
         self.verify = [b"", b""]
@@ -194,7 +197,7 @@ class TLS:
     def run(self):
         # Records of both sides are read in the order of their packets. A side that is ahead of the
         # keys waits, because its record can only be opened after a message of the other side.
-        for _, side, header, body in self.records:
+        for (self.time, _, _), side, header, body in self.records:
             self.record(side, header, body)
         need(not self.partial[0] and not self.partial[1], "a handshake message is incomplete")
         self.conclude()
@@ -249,6 +252,7 @@ class TLS:
             elif not self.modern and side == 0 and not self.finished[1]:
                 self.seen.add("handshake.false-start")
             self.data[side] += body
+            self.turns.append((side, self.time, body))
 
     def note_opaque(self, side, kind, body):
         if kind == 22 and not self.finished[side]:
@@ -637,7 +641,7 @@ class TLS:
             self.seen.add("handshake.unanswered")
         if self.answer is not None and all(self.finished) and not (self.modern and self.opaque):
             self.seen.add(["close.without-alert", "close.one-sided", "close.both"][len(closes)])
-        if not self.opaque and any(self.data):
+        if not self.opaque and any(self.data) and self.web:
             self.check_data()
 
     def check_data(self):
@@ -685,6 +689,20 @@ def check_tls(client, server, marks, log):
     tls = TLS(client, server, marks, log)
     seen, fields = tls.run()
     return seen, [tls_result(tls, fields)]
+
+
+
+def open_tls(segments, log):
+    """Decrypt a session that another protocol started. Each segment is a side, a time and bytes."""
+    streams, marks = [b"", b""], [[], []]
+    for side, time, data in segments:
+        marks[side].append((len(streams[side]), time))
+        streams[side] += data
+    tls = TLS(*streams, marks, log)
+    tls.web = False
+    seen, fields = tls.run()
+    need(not tls.opaque and tls.answer is not None, "a session that cannot be read")
+    return seen, tls_result(tls, fields), tls.turns
 
 
 # SSH

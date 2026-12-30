@@ -69,7 +69,8 @@ struct FlowPlan: Sequence, IteratorProtocol {
     let serverSequence = UInt32(truncatingIfNeeded: rng.next())
 
     var builder = ConversationBuilder(
-      service.model, rng: rng, client: client.text, server: server.text, shape: shape)
+      service.model, rng: rng, client: client.text, server: server.text, shape: shape,
+      roundTrip: roundTrip)
     if ending.connects {
       for _ in 0..<shape.exchanges.sample(&builder.rng) where !builder.isFinished {
         let choice: Int
@@ -89,30 +90,14 @@ struct FlowPlan: Sequence, IteratorProtocol {
       builder.conversation.ending = ending
     }
     builder.conversation.serverPort = service.profile.port ?? service.model.port
-    func ready(_ conversation: Conversation, delay: UInt64) -> ReadyFlow {
-      ReadyFlow(
-        name: service.profile.name, start: clock + delay, client: client, server: server,
-        clientPort: 0, roundTrip: roundTrip, conversation: conversation,
-        clientSequence: clientSequence &+ UInt32(truncatingIfNeeded: delay),
-        serverSequence: serverSequence &+ UInt32(truncatingIfNeeded: delay),
-        clientIndex: clientIndex)
-    }
+    let flow = ReadyFlow(
+      name: service.profile.name, start: clock, client: client, server: server, clientPort: 0,
+      roundTrip: roundTrip, conversation: builder.conversation, clientSequence: clientSequence,
+      serverSequence: serverSequence, clientIndex: clientIndex)
     defer { id += 1 }
     return Planned(
-      service: index, flow: ready(builder.conversation, delay: 0),
-      followUps: builder.followUps.map { follow in
-        var conversation = follow.conversation
-        conversation.serverPort = service.profile.port ?? service.model.port
-        // Each answer costs one round trip. The client then needs a moment to react.
-        var delay: UInt64 = 200
-        var fromServer = true
-        for message in builder.conversation.messages[...follow.message] {
-          delay += message.pauseMicroseconds
-          if message.fromServer && !fromServer { delay += roundTrip }
-          fromServer = message.fromServer
-        }
-        return ready(conversation, delay: delay)
-      })
+      service: index, flow: flow,
+      followUps: flow.followUps(builder.followUps, port: builder.conversation.serverPort))
   }
 
   private static func pick(_ weights: [UInt64], _ rng: inout FixtureRandom, total: UInt64? = nil) -> Int {
