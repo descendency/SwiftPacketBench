@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 2132)
-  #expect(hash == 5_988_139_065_087_411_707)
+  #expect(result.packets.count == 5541)
+  #expect(hash == 11_100_604_531_060_857_979)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -114,7 +114,9 @@ private func script(
           continue
         }
         let flow = try #require(try generate(FlowStream(script: FlowScript([connection]))).flows.first)
-        #expect(flow.serverPort == model.port && flow.fromClient.payloadBytes > 0)
+        // An SSH scanner leaves after the server's version without sending anything.
+        let sends = item.name != "stopped.version"
+        #expect(flow.serverPort == model.port && (flow.fromClient.payloadBytes > 0) == sends)
         #expect(Set(flow.behaviours).isSubset(of: known), "\(model.name) \(item.name) \(flow.behaviours)")
         #expect(model.behaviours.isEmpty == flow.behaviours.isEmpty, "\(model.name) \(item.name)")
       }
@@ -131,6 +133,17 @@ private func script(
   ]
   #expect(missing["dns"] == signatures)
   #expect(missing["dns-tcp"] == signatures)
+  #expect(
+    missing["tls"] == [
+      "compression.deflate", "exchange.anonymous", "exchange.srp", "group.x448",
+      "extension.max_fragment_length", "extension.heartbeat", "extension.delegated_credential",
+      "certificate.raw-public-key", "handshake.ech-accepted", "alert.record_overflow",
+    ])
+  #expect(
+    missing["ssh"] == [
+      "transport.unimplemented", "compression.zlib", "auth.security-key", "auth.gssapi", "kex.gssapi",
+      "request.xon-xoff", "channel.tun@openssh.com",
+    ])
   #expect(
     missing["http"] == [
       "transfer.gzip", "header.folded", "coding.br", "coding.zstd", "auth.digest", "webdav",
@@ -331,4 +344,47 @@ private func script(
   #expect(lines.count == summary.flows)
   _ = try lines.map { try JSONDecoder().decode(ExpectedFlow.self, from: Data($0)) }
   #expect(throws: FlowError.self) { try FlowCapture.write(stream, to: capture, truth: nil) }
+}
+
+/// RFC 8448 section 3, which prints every step of one handshake.
+@Test func tlsKeySchedule() {
+  let hash = HashKind.sha256
+  let zeros = [UInt8](repeating: 0, count: 32)
+  let early = hash.hmac(zeros, zeros)
+  #expect(hex(early) == "33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a")
+  let derived = hash.derive(early, "derived", [])
+  #expect(hex(derived) == "6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba")
+}
+
+@Test func sessionSecretsReachTheTruth() throws {
+  func flow(_ model: String, _ name: String) throws -> ExpectedFlow {
+    var connection = FlowScript.Connection(
+      name, start: 0, client: "10.0.0.1", clientPort: 50000, server: "10.0.0.2")
+    connection.protocol = model
+    connection.cases = [name]
+    return try #require(try generate(FlowStream(script: FlowScript([connection]))).flows.first)
+  }
+  func labels(_ flow: ExpectedFlow) -> [String] {
+    (flow.keyLog ?? []).map { line in
+      let parts = line.split(separator: " ")
+      return String(flow.protocol == "ssh" ? parts[1] : parts[0])
+    }
+  }
+  let full = try flow("tls", "full")
+  #expect(
+    labels(full) == [
+      "CLIENT_HANDSHAKE_TRAFFIC_SECRET", "SERVER_HANDSHAKE_TRAFFIC_SECRET", "CLIENT_TRAFFIC_SECRET_0",
+      "SERVER_TRAFFIC_SECRET_0",
+    ])
+  #expect(full.transactions.first?.fields?["cipher"] == "TLS_AES_128_GCM_SHA256")
+  // The certificate and the chosen protocol of TLS 1.3 are encrypted, so no monitor can report them.
+  #expect(full.transactions.first?.fields?["subject"] == nil)
+  #expect(full.transactions.first?.fields?["next_protocol"] == nil)
+  #expect(labels(try flow("tls", "tls12")) == ["CLIENT_RANDOM"])
+  #expect(try flow("tls", "tls10").keyLog == nil)
+  #expect(labels(try flow("ssh", "rekey")) == ["SHARED_SECRET", "SHARED_SECRET"])
+  #expect(try flow("tls", "rejected.unknown_ca").transactions.first?.outcome == .error)
+  // An unreadable cipher proves nothing about the messages inside.
+  #expect(try !flow("tls", "aes-ccm").behaviours.contains { $0.hasPrefix("certificate.") })
+  #expect(try !flow("ssh", "chacha20").behaviours.contains { $0.hasPrefix("auth.") })
 }

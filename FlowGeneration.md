@@ -22,16 +22,34 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `http` | 96 | 90 (93.8%) | gzip transfer coding, folded headers, Brotli, Zstandard, Digest authentication, WebDAV |
 | `dns` | 94 | 86 (91.5%) | TSIG and its two errors, DSO and its error, STATUS, APL, HIP |
 | `dns-tcp` | 96 | 88 (91.7%) | The same as `dns` |
+| `tls` | 117 | 107 (91.5%) | Anonymous and SRP exchanges, X448, DEFLATE, maximum fragment length, heartbeat, delegated credentials, raw public keys, accepted Encrypted ClientHello, `record_overflow` |
+| `ssh` | 95 | 88 (92.6%) | zlib compression, security keys, GSSAPI key exchange and login, `UNIMPLEMENTED`, `xon-xoff`, tunnel channels |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
 
-The other 25 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
+TLS covers SSL 3.0 through TLS 1.3 with full and resumed handshakes, early data, client certificates, key updates, renegotiation and alerts. SSH covers version exchange, key exchange and rekeying, logins, shells, commands, file transfer, forwarding and disconnects. Each case is one whole connection.
+
+The other 20 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
 
 DNSSEC and TLSA records have valid layouts, but their keys and signatures prove nothing. Compressed HTTP bodies use stored blocks, which every decoder accepts but which do not shrink the content.
 
+### Encrypted connections
+
+TLS and SSH connections use real key schedules and record encryption with AES-GCM, and TLS also with ChaCha20-Poly1305. A decryptor that has the secrets can open them. Three parts are not real:
+
+- Signatures and shared secrets are random bytes with a valid layout. A client that verifies signatures would reject these connections.
+- CBC, 3DES, RC4 and CCM suites in TLS, and every SSH cipher except AES-GCM, carry random bytes of the exact length. The behaviour list claims nothing that would be hidden inside them.
+- Certificates parse as X.509 but chain to no trusted authority.
+
+The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads. Collect the TLS secrets into one file with
+
+```sh
+jq -r 'select(.protocol == "tls") | .keyLog[]?' flows.jsonl > keys.txt
+```
+
 ## Profiles
 
-[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every HTTP and DNS case. The weights and sizes in both files are estimates and not measurements of a real network.
+[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every HTTP, DNS, TLS and SSH case. The weights and sizes in both files are estimates and not measurements of a real network.
 
 | Field | Meaning |
 | --- | --- |
@@ -67,15 +85,15 @@ Edits do not make the other side react. A dropped segment stays lost unless you 
 
 ## Expected records
 
-Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
+Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`, and requires every claimed behaviour to be visible in the bytes. It then damages the capture and the claims to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 ```
 
@@ -90,24 +108,27 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does. SwiftFlow 0.12.0 reports the later messages of an incremental zone transfer (IXFR) as unmatched transactions, so the coverage profile needs a newer version.
 
-On an Apple silicon Mac, one process generated 1,001,576 office flows (36,547,337 packets) in 40 seconds with at most 151 open together and 56 MiB of memory. Four separate runs of 250,000 flows with different seeds passed through the serial SwiftFlow engine. All 1,001,490 flow records matched and each process stayed below 90 MiB.
+SwiftFlow 0.13.0 has two known gaps. `flow-check` counts them under `gaps` and does not fail:
+
+- It reports the SSH host key and its fingerprint only when the server sends its key exchange reply together with its first key exchange message.
+- It reports a handshake up to TLS 1.2 as successful although the client rejects the certificate with an alert in clear text.
+
+On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
 
 ### Compare SwiftBeat's logs
 
-[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on both example profiles and compares `conn.log`, `http.log` and `dns.log` field by field. It also counts the `ssl.log` and `ssh.log` records of each connection. It groups the differences by kind and fails if there are any.
+[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on both example profiles and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-SwiftBeat 0.38 matches every connection's state, times, packets and payload bytes, and every HTTP/1.1 request. These differences remain.
+SwiftBeat 0.39 matches both profiles apart from these differences.
 
 | Difference | Cause |
 | --- | --- |
-| DNS over TCP is missing from `dns.log` | SwiftBeat does not register SwiftFlow's DNS over TCP analyzer |
-| `orig_ip_bytes` and `resp_ip_bytes` are 14 bytes too large per packet | They include the Ethernet header, which Zeek leaves out |
 | An HTTP/2 connection adds a `PRI *` request to `http.log` | SwiftPacket 0.7.0 reads the HTTP/2 preface as HTTP/1.1 |
-| Less common DNS types and codes appear as `TYPE37` or `RCODE-6` | SwiftPacket has no names for them |
+| `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
 
 ## Limits
 
@@ -120,7 +141,7 @@ SwiftBeat 0.38 matches every connection's state, times, packets and payload byte
 | Phase | Content | Status |
 | --- | --- | --- |
 | 22 | Flow engine, scripts, coverage measure, HTTP/1.1 and DNS in depth | Done |
-| 23 | TLS and SSH in depth | Planned |
+| 23 | TLS and SSH in depth | Done |
 | 24 | Mail and file transfer: SMTP, IMAP, POP3, FTP | Planned |
 | 25 | Windows and directory: SMB, LDAP, Kerberos, TACACS+ | Planned |
 | 26 | HTTP/2, QUIC and HTTP/3 | Planned |
@@ -130,4 +151,4 @@ SwiftBeat 0.38 matches every connection's state, times, packets and payload byte
 | 30 | IPFIX and NetFlow records | Planned |
 | 31 | Calibration with public flow data, host roles and linked flows | Planned |
 | 32 | Labelled anomalies for offline tests | Planned |
-| 33 | SwiftBeat log and alert validation | Started with `conn.log`, `http.log` and `dns.log` |
+| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs |

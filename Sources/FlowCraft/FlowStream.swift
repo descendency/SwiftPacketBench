@@ -156,7 +156,9 @@ public struct FlowStream: Sendable {
         transport: conversation.transport, client: ready.client.text, server: ready.server.text,
         clientPort: ready.clientPort, serverPort: conversation.serverPort,
         firstMicrosecond: step.time, lastMicrosecond: step.time, ending: conversation.ending,
-        transactions: conversation.transactions, behaviours: conversation.behaviours.sorted()))
+        transactions: conversation.transactions, behaviours: conversation.behaviours.sorted(),
+        protocol: conversation.protocol,
+        keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog))
     let flow = Open(
       packets: packets, step: step, changes: changes,
       client: FrameWriter(

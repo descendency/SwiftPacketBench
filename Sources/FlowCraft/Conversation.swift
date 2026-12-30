@@ -117,12 +117,18 @@ public struct ExpectedTransaction: Codable, Equatable, Sendable {
   public var request: String?
   public var response: String?
   public var outcome: Outcome
+  /// Further values that a log should show, such as `cipher` or `ja3`.
+  public var fields: [String: String]?
 
-  public init(_ kind: String, request: String? = nil, response: String? = nil, _ outcome: Outcome) {
+  public init(
+    _ kind: String, request: String? = nil, response: String? = nil, _ outcome: Outcome,
+    fields: [String: String]? = nil
+  ) {
     self.kind = kind
     self.request = request
     self.response = response
     self.outcome = outcome
+    self.fields = fields
   }
 }
 
@@ -153,6 +159,10 @@ public struct Conversation: Equatable, Sendable {
   public var transactions: [ExpectedTransaction] = []
   /// Names from the protocol's behaviour list.
   public var behaviours: Set<String> = []
+  /// The model that wrote the messages.
+  public var `protocol`: String?
+  /// Session secrets, as an endpoint would write them to a key log file.
+  public var keyLog: [String] = []
 
   public init(_ transport: Transport, serverPort: UInt16) {
     self.transport = transport
