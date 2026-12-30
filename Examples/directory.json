@@ -1,0 +1,8 @@
+{
+  "services": ["http", "https13", "ldap", "tacacs", "ldapSASL", "dfs"],
+  "applications": ["dns", "syslog", "ntp"],
+  "concurrency": 32,
+  "startSpread": 80000,
+  "replyJitter": 5000,
+  "httpResponseSizes": [512, 1024]
+}

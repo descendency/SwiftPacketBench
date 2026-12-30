@@ -11,11 +11,12 @@ public struct Scenario: Sendable {
   public enum Service: String, Codable, Sendable {
     case http, tls, ssh, https12, https13, sshSession
     case smtp, imap, pop3, ftp, ldap, smb, redis, mysql, postgres, http2, modbus, bgp
+    case tacacs, ldapSASL, dfs
 
     var handshake: Handshake? {
       switch self {
       case .http, .smtp, .imap, .pop3, .ftp, .ldap, .smb, .redis, .mysql, .postgres, .http2,
-        .modbus, .bgp:
+        .modbus, .bgp, .tacacs, .ldapSASL, .dfs:
         return nil
       case .tls: return .tls
       case .ssh: return .ssh

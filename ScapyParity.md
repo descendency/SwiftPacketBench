@@ -9,11 +9,12 @@ Windows and BSD support have **very low priority**. Current work targets macOS a
 | Phase | Status |
 | --- | --- |
 | 11 | [Native inventory](ProtocolInventory.md) generated from the sibling standard registry and explicit serializer declarations. Run `python3 Tools/ProtocolInventory.py --check` to detect drift. |
-| 12 | The [enterprise examples](#enterprise-service-exchanges) cover 18 TCP service choices and seven UDP applications. SwiftPacket and the independent Python checker verify the 12 added services. |
+| 12 | The [enterprise examples](#enterprise-service-exchanges) cover 21 TCP service choices and seven UDP applications. SwiftPacket and the independent Python checker verify the 12 added services. |
 | 13–15 | The optional activity model reuses host identities, varies arrivals and pauses, and carries several HTTP transactions per connection. |
 | 16–17 | The [workday profile](Examples/workday.json) combines bursts, a shared link and multi-hour capture time. |
 | 18–19 | [SwiftFlow replay and regression checks](FlowBench/README.md) verify serial and parallel results against the generator manifest. |
-| 20 | [Scapy-authored flow replay](#scapy-authored-flow-replay) now checks both engines against one capture. The [verification suite](#verified-benchmark-coverage) covers 57 standard layers, three inspector codecs, 14 TCP message formats, [offline editing](#edit-and-reassemble-captures), capture merging and native TCP and UDP loopback. The [portable catalogs](#portable-header-catalog) translate 4,544 of 4,623 Scapy field declarations (98%), including computed lengths, nested and recursive records, type dispatch, values stored at offsets, typed payloads and DCE/RPC pointers, arrays and unions. PacketLab supports [calibrated readings](#calibrated-readings-and-identifiers), nested records, counted lists and [UDP edits](#edit-an-application-datagram). General Scapy APIs, contributed modules and live backends still have [coverage limits](#scope-against-scapy-280). |
+| 20 | [Scapy-authored flow replay](#scapy-authored-flow-replay) now checks both engines against one capture. The [verification suite](#verified-benchmark-coverage) covers 57 standard layers, three inspector codecs, 17 TCP message formats, [offline editing](#edit-and-reassemble-captures), capture merging and native TCP and UDP loopback. The [portable catalogs](#portable-header-catalog) translate 4,544 of 4,623 Scapy field declarations (98%), including computed lengths, nested and recursive records, type dispatch, values stored at offsets, typed payloads and DCE/RPC pointers, arrays and unions. PacketLab supports [calibrated readings](#calibrated-readings-and-identifiers), nested records, counted lists and [UDP edits](#edit-an-application-datagram). General Scapy APIs, contributed modules and live backends still have [coverage limits](#scope-against-scapy-280). |
+| 21 | [Layouts written from specifications](#layouts-written-from-specifications) cover TACACS+, protected LDAP, DFS referrals and TLS 1.3 records. They are counted separately from the Scapy translation. |
 
 ### Verified benchmark coverage
 
@@ -27,7 +28,7 @@ Omit `--flow "$flow"` for a standalone SwiftPacket run. Omit `--loopback` for of
 
 The full macOS release matrix passed 1,344 configurations, 16,128 verified replays and 32,465,664 frames. With both `--flow` and `--loopback`, the suite reuses the exact services capture and truth manifest for SwiftFlow. The JSON report includes a `serviceCapture` object with its digest, packet and flow counts, transport totals, worker counts and application transactions. To exercise both sets of checks in one run, add `--full --scale` to the command above.
 
-On macOS with Scapy 2.8.0 and the updated sibling SwiftPacket checkout, the four example profiles at seed 42 and 120 sessions each produced 9,888 packets. Every record survived native byte replay in both PCAP and Scapy-written PCAPNG. The interoperability check also compares the reassembled bytes of one TCP connection per service in each profile against Scapy's ordered segment payloads.
+On macOS with Scapy 2.8.0 and the updated sibling SwiftPacket checkout, the five example profiles at seed 42 and 120 sessions each produced 11,628 packets. Every record survived native byte replay in both PCAP and Scapy-written PCAPNG. The interoperability check also compares the reassembled bytes of one TCP connection per service in each profile against Scapy's ordered segment payloads.
 
 Run `"$py" -B Tools/CheckLab.py "$bench" --loopback --scale` to generate 16,000 services sessions and compare Swift loopback totals with an independent Scapy pass. This opt-in test reads the entire capture and opens local sockets.
 
@@ -48,13 +49,13 @@ Use fresh PCAP and flow file paths. The benchmark writes the capture before timi
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install scapy==2.8.0
+/tmp/spb-check/bin/python -m pip install scapy==2.8.0 cryptography
 /tmp/spb-check/bin/python Tools/VerifyEnterprise.py office.pcap office-flows.json
 ```
 
 The checker validates the capture digest, packet lengths and checksums by rebuilding headers, TCP sequence and acknowledgment progression, FINs, DNS replies, per-direction packet and byte counts, and first and last timestamps. It treats application payloads as opaque during reserialization. SwiftPacketBench separately verifies application events and reassembled stream bytes. Use the checker on enterprise fixtures with in-order TCP delivery.
 
-Run the full offline interoperability check with `/tmp/spb-check/bin/python -B Tools/CheckInterop.py "$bench"`. It checks the office, sensors, services and workday profiles in Scapy, rewrites them to PCAPNG, verifies byte replay for both formats, checks the replay counts and request/reply totals, then exercises SwiftPacket with Scapy-generated DNS and CoAP packets.
+Run the full offline interoperability check with `/tmp/spb-check/bin/python -B Tools/CheckInterop.py "$bench"`. It checks the office, sensors, services, workday and directory profiles in Scapy, rewrites them to PCAPNG, verifies byte replay for both formats, checks the replay counts and request/reply totals, then exercises SwiftPacket with Scapy-generated DNS and CoAP packets.
 
 ## Enterprise service exchanges
 
@@ -366,6 +367,47 @@ The remaining 79 declarations fall into two groups. About 20 have no usable refe
 
 Run `"$py" -B Tools/ScapyCatalog.py --baseline modules.json --coverage next.json --verify "$bench"` to compare two inventories from the same Scapy version. The check fails if a declaration disappears, drops in status or loses translated fields. It does not detect a change in field semantics by counting fields. The wire checks run separately with `--verify`.
 
+### Layouts written from specifications
+
+Some Scapy classes cannot be translated because they depend on live state or misread their own bytes. The layouts below come from the published specification instead. They correspond to five of the 79 untranslated Scapy declarations and are **counted separately**, so the Scapy total stays at 4,544 of 4,623.
+
+| Format | Source | Coverage |
+| --- | --- | --- |
+| `tacacs` | RFC 8907 | All seven authentication, authorization and accounting bodies, their argument lists and the shared-secret obfuscation |
+| `sasl` | RFC 4422, RFC 4121 and MS-NLMP | LDAP security buffers holding Kerberos wrap tokens, including rotation, or NTLM signatures |
+| `dfs` | MS-DFSC | SMB2 referral responses in versions 1 to 4, including domain name lists |
+| `tls13` | RFC 8446 | Decryption with an endpoint key log, including early data, key updates, padding and handshake messages that span records |
+
+`decode-stream` decodes both directions of one complete TCP connection. Give the packet index, the format and, for TACACS+ or TLS, a file with the shared secret or the key log. Secrets are read only from files.
+
+```sh
+"$bench" --enterprise 120 --seed 42 --profile Examples/directory.json --truth directory.json directory.pcap
+"$bench" inspect directory.pcap sessions
+printf swiftpacketbench > secret.txt
+"$bench" inspect directory.pcap 'decode-stream INDEX tacacs secret.txt'
+```
+
+The [directory profile](Examples/directory.json) adds three services to HTTP, HTTPS over TLS 1.3 and LDAP.
+
+| Service | Port | Sample exchange |
+| --- | --- | --- |
+| tacacs | 49 | Obfuscated command authorization request and reply |
+| ldapSASL | 389 | Root search and result in integrity-only Kerberos wrap tokens |
+| dfs | 445 | SMB2 referral request and a version 4 response with two targets |
+
+In Swift, use `TACACSPacket`, `SASLBuffer` and `DFSReferral` from PacketCraft and `TLS13Stream` from BenchScenarios. Each PacketCraft type encodes a decoded message back to the same bytes.
+
+[CheckSpecifications.py](Tools/CheckSpecifications.py) builds 1,500 messages of each format outside Swift. Scapy confirms the parts it reads correctly, and the Python `cryptography` package seals the TLS records with all three standard cipher suites. Of 12,000 truncated or altered samples, every truncated one was rejected. The Swift tests also decode the five RFC 8448 connections and the referral trace published in MS-DFSC.
+
+Scapy 2.8.0 differs from the specifications in these cases. The checker reports a failure if a later version changes any of them.
+
+- TLS 1.3 padding is not removed, so a padded record shows the wrong content type.
+- Version 2 DFS referrals are read as version 1.
+- Kerberos wrap token rotation is not undone.
+- Rebuilding a dissected TACACS+ packet writes the body in clear text while the header still marks it as obfuscated.
+
+Limits: Sealed Kerberos and NTLM content stays encrypted. Wrap token checksums in generated captures are filler, and no checksum or signature is verified. SMB1 and encrypted SMB3 referrals are not decoded. Generated samples do not replace captures from real servers, which have been checked only for TLS 1.3 and DFS through the published traces.
+
 ### Schedule and combine traffic
 
 ```sh
@@ -544,7 +586,7 @@ Use .nested16("name", childLayout) with .message(childValues) for a length-delim
 | Area | Native benchmark support | Additional coverage and limits |
 | --- | --- | --- |
 | Crafting | LayerStack, field replacement, independent PacketCraft fixtures | Scapy authors arbitrary additional layers via Python |
-| Fields | 4,544 of 4,623 Scapy field declarations, including computed, recursive and NDR records | Checksums, build hooks and 79 declarations remain. Custom Swift protocols can supply their own serializers |
+| Fields | 4,544 of 4,623 Scapy field declarations, including computed, recursive and NDR records | Checksums, build hooks and 79 declarations remain. Specification-based layouts cover five of them separately. Custom Swift protocols can supply their own serializers |
 | Protocols | SwiftPacket decoders and custom registries | Scapy modules run in Python. Opaque payloads can be replayed without native semantic decoding |
 | Transport | Bounded libpcap recording, offline replay and exchange matching | Swift TCP and UDP plus Python UDP loopback tested. Live libpcap capture verified on macOS loopback with elevated privileges. No external routing or physical-interface tests |
 | Generation | Seeded schedules, stress scenarios, lazy Cartesian products | Scapy packet iterables work with export and replay |

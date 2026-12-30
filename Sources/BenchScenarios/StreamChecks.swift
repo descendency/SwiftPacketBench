@@ -66,6 +66,27 @@ extension EnterpriseStream {
       else { throw failure }
     case .bgp:
       guard BGPMessage.parse(data)?.type == .keepalive else { throw failure }
+    case .tacacs:
+      let (packet, n) = try TACACSPacket.decode(data, secret: Self.tacacsSecret)
+      guard n == data.count, packet.kind == (reply ? .authorizationReply : .authorizationRequest),
+        packet.session == 0x5b00_0000 + UInt32(session), packet.arguments.count == (reply ? 1 : 4)
+      else { throw failure }
+    case .ldapSASL:
+      let (buffer, n) = try SASLBuffer.decode(data)
+      guard n == data.count, case .kerberos(let wrap) = buffer.token, wrap.sequence == UInt64(session),
+        let plain = wrap.plaintext, let message = LDAPMessage.parse(plain),
+        message.messageID == Int(session % 127 + 1), message.bytesConsumed == plain.count
+      else { throw failure }
+    case .dfs:
+      guard let m = SMB2Message.parse(data), m.isResponse == reply, m.commandRaw == 11,
+        m.messageID == UInt64(session)
+      else { throw failure }
+      if reply {
+        let referral = try DFSReferral.decode(Data(data.dropFirst(116)))
+        guard referral.entries.map(\.networkAddress) == [1, 2].map({
+          "\\files\($0).example.test\\share\(session)"
+        }) else { throw failure }
+      }
     case .http2:
       let payload = data.starts(with: HTTP2.connectionPreface) ? Data(data.dropFirst(24)) : data
       guard case .frame(let frame, let n) = HTTP2Framer.parseFrame(payload),

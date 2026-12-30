@@ -51,6 +51,7 @@ def verify(binary, engine, local, full, scale=False):
     check("registry", *python, "Tools/ProtocolInventory.py", "--check")
     check("layers", *python, "Tools/CheckLayers.py", binary)
     check("layouts", *python, "Tools/ScapyCatalog.py", "--verify", binary)
+    check("specifications", *python, "Tools/CheckSpecifications.py", binary)
     check("workbench", *python, "Tools/CheckLab.py", binary, *(["--loopback"] if local else []),
           *(["--scale"] if scale else []), *(["--flow", engine] if local and engine else []))
     check("enterprise", *python, "Tools/CheckInterop.py", binary)

@@ -230,7 +230,7 @@ public struct Workload {
     } else {
       let flights: [Handshake.Flight]
       if let application {
-        flights = application.flights(session: UInt16(index))
+        flights = try application.flights(session: UInt16(index))
         for flight in flights { try application.validate(flight, session: UInt16(index)) }
       } else if let handshake = service.handshake {
         flights = try handshake.flights(session: UInt32(index))

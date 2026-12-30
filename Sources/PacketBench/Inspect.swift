@@ -1,5 +1,6 @@
 import BenchScenarios
 import Foundation
+import PacketCraft
 import SwiftPacket
 
 struct Inspector {
@@ -16,6 +17,7 @@ struct Inspector {
     messages INDEX FORMAT | sessions | session INDEX | has LAYER | tcp-data INDEX BASE64
     catalog FILE | headers | header INDEX OFFSET NAME | measurements INDEX OFFSET NAME | check-headers INDEX [OFFSET]
     record-catalog FILE | records | record-options JSON | record INDEX OFFSET NAME [CONTEXT_JSON] | encode-record NAME JSON | probe-records FILE
+    decode-stream INDEX tacacs|sasl|dfs|tls13 [SECRET_FILE] | probe-specifications FILE
     encode-header NAME JSON | fields INDEX LAYOUT_JSON | unit INDEX | replace INDEX JSON
     fragment MTU | defrag | repair | retime START_NS NUMERATOR DENOMINATOR
     diagram INDEX | graph | history | again NUMBER
@@ -315,13 +317,38 @@ struct Inspector {
     case "messages":
       let args = option.split(separator: " ")
       guard args.count == 2, let index = Int(args[0]),
-        let format = StreamFormat(rawValue: args[1].lowercased())
+        let format = StreamFormat.allCases.first(where: {
+          $0.rawValue.lowercased() == args[1].lowercased()
+        })
       else {
         throw UsageError(
           "Expected a TCP index and format "
             + StreamFormat.allCases.map(\.rawValue).joined(separator: ", "))
       }
       return try jsonString(selected.messages(at: index, as: format))
+    case "decode-stream":
+      let args = option.split(separator: " ", maxSplits: 2).map(String.init)
+      guard args.count >= 2, let index = Int(args[0]) else {
+        throw UsageError("Expected a TCP index, tacacs, sasl, dfs or tls13, and a secret file")
+      }
+      // Secrets come from files so they stay out of the command history.
+      let secret = try args.count == 3 ? Data(contentsOf: URL(fileURLWithPath: args[2])) : nil
+      switch args[1] {
+      case "tacacs":
+        // Text editors usually end a file with a line break.
+        let key = secret.map { Data($0.last == 10 ? $0.dropLast() : $0) }
+        return try jsonString(selected.tacacs(at: index, secret: key))
+      case "sasl": return try jsonString(selected.protectedLDAP(at: index))
+      case "dfs": return try jsonString(selected.referrals(at: index))
+      case "tls13":
+        guard let secret else { throw UsageError("Expected a key log file") }
+        return try jsonString(selected.tls13(at: index, keyLog: .parse(secret)))
+      default: throw UsageError("Expected tacacs, sasl, dfs or tls13")
+      }
+    case "probe-specifications":
+      let probes = try JSONDecoder().decode(
+        [SpecificationProbe].self, from: Data(contentsOf: URL(fileURLWithPath: option)))
+      return try jsonString(probes.map { $0.run() })
     case "follow":
       guard let index = Int(option), let chunks = selected.follow(index) else {
         throw UsageError("Expected a TCP record index in the selection")
@@ -400,5 +427,45 @@ private struct RecordProbe: Decodable {
       try? catalog.encode(name, $0, context: context ?? [:], options: options ?? [:])
     }
     return Result(bytes: decoded?.byteCount, fields: decoded?.fields, encoded: encoded)
+  }
+}
+
+/// Decode and re-encode one message for the independent checker.
+private struct SpecificationProbe: Decodable {
+  let format: String
+  let data: Data
+  let secret: Data?
+  let server: Data?
+  let keyLog: String?
+
+  struct Result: Encodable {
+    var bytes: Int?
+    var encoded: Data?
+    var tacacs: TACACSPacket?
+    var sasl: SASLBuffer?
+    var referral: DFSReferral?
+    var records: [TLS13Stream.Record]?
+  }
+
+  func run() -> Result {
+    var result = Result()
+    do {
+      switch format {
+      case "tacacs":
+        let (packet, count) = try TACACSPacket.decode(data, secret: secret)
+        result = Result(bytes: count, encoded: try packet.encode(secret: secret), tacacs: packet)
+      case "sasl":
+        let (buffer, count) = try SASLBuffer.decode(data)
+        result = Result(bytes: count, encoded: try buffer.encode(), sasl: buffer)
+      case "dfs":
+        let referral = try DFSReferral.decode(data)
+        result = Result(bytes: data.count, encoded: try referral.encode(), referral: referral)
+      case "tls13":
+        result.records = try TLS13Stream.decrypt(
+          client: data, server: server ?? Data(), keyLog: .parse(keyLog ?? ""))
+      default: break
+      }
+    } catch { return Result() }
+    return result
   }
 }
