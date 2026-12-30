@@ -26,6 +26,8 @@ python3 Tools/CheckFlow.py compare before.json after.json --max-slowdown 10
 
 The comparator recomputes medians from the raw times and exits 3 if any increase exceeds the optional percentage limit. It rejects mismatched input digests, counts, builds, engine configurations or sample counts. Use comparable host load and compiler settings.
 
+To run generated flows through SwiftFlow without a capture file, use `flow-check` from the same build. See [Generate flows](../FlowGeneration.md#check-the-output).
+
 ## What is verified
 
 The reader checks the manifest digest and packet total. Final events must match each directional five-tuple exactly once, with matching packet counts, frame bytes, first and close times, and connection state. HTTP, DNS, SSH, Redis and TLS analyzers must produce the expected successful transaction counts for each corresponding flow. Other services are checked at flow level and must produce no unexpected transactions. The [services profile](../Examples/services.json) exercises Redis alongside mail, directory, database and other application exchanges. The same totals must hold across passes.

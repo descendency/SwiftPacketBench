@@ -15,6 +15,7 @@ Windows and BSD support have **very low priority**. Current work targets macOS a
 | 18–19 | [SwiftFlow replay and regression checks](FlowBench/README.md) verify serial and parallel results against the generator manifest. |
 | 20 | [Scapy-authored flow replay](#scapy-authored-flow-replay) now checks both engines against one capture. The [verification suite](#verified-benchmark-coverage) covers 57 standard layers, three inspector codecs, 17 TCP message formats, [offline editing](#edit-and-reassemble-captures), capture merging and native TCP and UDP loopback. The [portable catalogs](#portable-header-catalog) translate 4,544 of 4,623 Scapy field declarations (98%), including computed lengths, nested and recursive records, type dispatch, values stored at offsets, typed payloads and DCE/RPC pointers, arrays and unions. PacketLab supports [calibrated readings](#calibrated-readings-and-identifiers), nested records, counted lists and [UDP edits](#edit-an-application-datagram). General Scapy APIs, contributed modules and live backends still have [coverage limits](#scope-against-scapy-280). |
 | 21 | [Layouts written from specifications](#layouts-written-from-specifications) cover TACACS+, protected LDAP, DFS referrals and TLS 1.3 records. They are counted separately from the Scapy translation. |
+| 22 | [Flow generation](FlowGeneration.md) plans traffic from a profile and a seed, runs scripted connections and records the expected flows. It measures how much of HTTP/1.1 and DNS the output exercises. Its own roadmap lists the next protocols. |
 
 ### Verified benchmark coverage
 
@@ -49,7 +50,7 @@ Use fresh PCAP and flow file paths. The benchmark writes the capture before timi
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install scapy==2.8.0 cryptography
+/tmp/spb-check/bin/python -m pip install scapy==2.8.0 cryptography h11 dnspython
 /tmp/spb-check/bin/python Tools/VerifyEnterprise.py office.pcap office-flows.json
 ```
 

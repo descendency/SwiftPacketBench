@@ -1,0 +1,142 @@
+import FlowCraft
+import Foundation
+import SwiftFlowCore
+import SwiftPacketCore
+
+let usage = """
+  Usage: flow-check --profile FILE --count N [--script FILE] [--seed N] [--workers LIST]
+         flow-check flows.pcap flows.jsonl [--workers LIST]
+
+  Runs generated flows through SwiftFlow and compares every flow and transaction record.
+  The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
+  """
+
+/// The generator as a SwiftPacket packet sequence.
+struct GeneratedPackets: AsyncSequence, AsyncIteratorProtocol, Sendable {
+  typealias Element = CapturedPacket
+  var stream: FlowStream
+  let verifier: Verifier
+
+  func makeAsyncIterator() -> Self { self }
+
+  mutating func next() async throws -> CapturedPacket? {
+    let packet = try stream.next()
+    for flow in stream.finished { verifier.expect(flow) }
+    stream.finished.removeAll(keepingCapacity: true)
+    guard let packet else { return nil }
+    return CapturedPacket(
+      data: Data(packet.bytes),
+      info: CaptureInfo(
+        timestampNanoseconds:
+          Int64(FlowCapture.epochSeconds) * 1_000_000_000 + Int64(packet.microsecond) * 1000,
+        captureLength: packet.bytes.count, originalLength: packet.originalLength),
+      linkType: .ethernet)
+  }
+}
+
+struct Report: Encodable {
+  let workers: Int
+  let flows, editedFlows, packets: Int
+  let states, transactions: [String: Int]
+  let edited: [String: String]
+  let seconds: Double
+  let peakMemoryMiB: Int
+}
+
+func run(_ arguments: [String]) async throws -> [Report] {
+  var values = arguments.makeIterator()
+  var options = [String: String]()
+  var paths = [String]()
+  while let value = values.next() {
+    guard value.hasPrefix("--") else {
+      paths.append(value)
+      continue
+    }
+    guard ["--profile", "--count", "--script", "--seed", "--workers"].contains(value),
+      options[value] == nil, let text = values.next()
+    else { throw Failure(usage) }
+    options[value] = text
+  }
+  func file(_ path: String) throws -> Data { try Data(contentsOf: URL(fileURLWithPath: path)) }
+  let decoder = JSONDecoder()
+  let workers = try (options["--workers"] ?? "0,4").split(separator: ",").map {
+    guard let count = Int($0), (0...64).contains(count) else { throw Failure("Workers must be 0 to 64") }
+    return count
+  }
+  let capture = paths.count == 2 ? try file(paths[0]) : nil
+  let truth =
+    try paths.count == 2
+    ? file(paths[1]).split(separator: 10).map { try decoder.decode(ExpectedFlow.self, from: Data($0)) }
+    : []
+  guard paths.isEmpty != (capture != nil), !workers.isEmpty else { throw Failure(usage) }
+  guard paths.isEmpty || Set(options.keys).isSubset(of: ["--workers"]) else { throw Failure(usage) }
+  let profile = try options["--profile"].map { try decoder.decode(FlowProfile.self, from: file($0)) }
+  let script = try options["--script"].map { try decoder.decode(FlowScript.self, from: file($0)) }
+  guard let count = Int(options["--count"] ?? "0"), let seed = UInt64(options["--seed"] ?? "1")
+  else { throw Failure(usage) }
+
+  var registry = AnalyzerRegistry()
+  registry.register(HTTPConnectionAnalyzer.self)
+  registry.register(TLSConnectionAnalyzer.self)
+  registry.register(SSHConnectionAnalyzer.self)
+  registry.register(RESPConnectionAnalyzer.self)
+  registry.register(DNSTCPConnectionAnalyzer.self)
+  let engine = FlowEngine(analyzers: registry, configuration: .init(packetEvents: false))
+  var reports = [Report]()
+  for workerCount in workers {
+    let verifier = Verifier()
+    var bus = FlowEventBus()
+    bus.subscribe { verifier.receive($0) }
+    let start = Date()
+    let packets: Int
+    // Monitors that inspect content join IP fragments first, as SwiftBeat does.
+    if let capture {
+      for flow in truth { verifier.expect(flow) }
+      let reader = try CaptureFileReader(data: capture)
+      defer { reader.close() }
+      packets = try await process(reader.packets().defragmented())
+    } else {
+      let source = GeneratedPackets(
+        stream: try FlowStream(profile: profile, flows: count, script: script, seed: seed),
+        verifier: verifier)
+      packets = try await process(source.defragmented())
+    }
+    func process<Source: AsyncSequence & Sendable>(_ source: Source) async throws -> Int
+    where Source.Element == CapturedPacket {
+      workerCount == 0
+        ? try await engine.run(source, bus: bus).packets
+        : try await engine.runParallel(source, bus: bus, workers: workerCount).packets
+    }
+    let seconds = Date().timeIntervalSince(start)
+    verifier.finish()
+    guard verifier.problemCount == 0 else {
+      throw Failure(
+        "\(verifier.problemCount) differences with \(workerCount) workers, "
+          + "\(verifier.matched) flows match\n" + verifier.problems.joined(separator: "\n"))
+    }
+    var resources = rusage()
+    getrusage(RUSAGE_SELF, &resources)
+    #if os(Linux)
+      let peak = Int(resources.ru_maxrss) >> 10
+    #else
+      let peak = Int(resources.ru_maxrss) >> 20
+    #endif
+    reports.append(
+      Report(
+        workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
+        packets: packets, states: verifier.states, transactions: verifier.outcomes,
+        edited: verifier.edited,
+        seconds: seconds, peakMemoryMiB: peak))
+  }
+  return reports
+}
+
+do {
+  let encoder = JSONEncoder()
+  encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+  let reports = try await run(Array(CommandLine.arguments.dropFirst()))
+  print(String(decoding: try encoder.encode(reports), as: UTF8.self))
+} catch {
+  FileHandle.standardError.write(Data("Flow check failed: \(error)\n".utf8))
+  exit(1)
+}

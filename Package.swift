@@ -8,6 +8,7 @@ let package = Package(
     .executable(name: "packet-bench", targets: ["PacketMicro"]),
     .executable(name: "stage-bench", targets: ["StageBenchCLI"]),
     .library(name: "PacketCraft", targets: ["PacketCraft"]),
+    .library(name: "FlowCraft", targets: ["FlowCraft"]),
     .library(name: "BenchScenarios", targets: ["BenchScenarios"]),
     .executable(name: "swift-packet-bench", targets: ["ReplayCLI"]),
   ],
@@ -26,11 +27,18 @@ let package = Package(
       dependencies: [
         .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
       ]),
+    .target(
+      name: "FlowCraft",
+      dependencies: [
+        "PacketCraft",
+        .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+      ]),
+    .testTarget(name: "FlowCraftTests", dependencies: ["FlowCraft", "PacketCraft"]),
     .executableTarget(name: "ReplayCLI", dependencies: ["PacketBench"]),
     .target(
       name: "PacketBench",
       dependencies: [
-        "BenchScenarios", .product(name: "SwiftPacket", package: "SwiftPacket"),
+        "BenchScenarios", "FlowCraft", .product(name: "SwiftPacket", package: "SwiftPacket"),
         .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
       ]),
     .testTarget(

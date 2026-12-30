@@ -52,6 +52,12 @@ def verify(binary, engine, local, full, scale=False):
     check("layers", *python, "Tools/CheckLayers.py", binary)
     check("layouts", *python, "Tools/ScapyCatalog.py", "--verify", binary)
     check("specifications", *python, "Tools/CheckSpecifications.py", binary)
+    check("flows", *python, "Tools/CheckFlows.py", binary)
+    checker = engine.with_name("flow-check") if engine else None
+    if checker and checker.exists():
+        check("flowCoverage", checker, "--profile", "Examples/flows-coverage.json", "--count", "4000")
+        check("flowOffice", checker, "--profile", "Examples/flows-office.json", "--count", "10000",
+              "--script", "Examples/flows-script.json")
     check("workbench", *python, "Tools/CheckLab.py", binary, *(["--loopback"] if local else []),
           *(["--scale"] if scale else []), *(["--flow", engine] if local and engine else []))
     check("enterprise", *python, "Tools/CheckInterop.py", binary)
