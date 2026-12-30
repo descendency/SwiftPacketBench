@@ -39,7 +39,11 @@ let package = Package(
         "StageProfiles", .product(name: "SwiftPacket", package: "SwiftPacket"),
         .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
       ]),
-    .testTarget(name: "PacketBenchTests", dependencies: ["PacketBench"]),
+    .testTarget(
+      name: "PacketBenchTests",
+      dependencies: [
+        "PacketBench", "BenchScenarios", .product(name: "SwiftPacket", package: "SwiftPacket"),
+      ]),
     .target(
       name: "BenchScenarios",
       dependencies: [

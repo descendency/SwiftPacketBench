@@ -1,0 +1,8 @@
+{
+  "services": ["http", "https13"],
+  "applications": ["dns", "coap", "coap", "ntp"],
+  "concurrency": 16,
+  "startSpread": 50000,
+  "replyJitter": 5000,
+  "httpResponseSizes": [64, 128]
+}

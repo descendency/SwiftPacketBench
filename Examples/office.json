@@ -1,0 +1,8 @@
+{
+  "services": ["http", "http", "https13", "https13", "https12", "sshSession"],
+  "applications": ["dns", "dns", "dns", "ntp", "syslog", "netflow5", "sip"],
+  "concurrency": 32,
+  "startSpread": 75000,
+  "replyJitter": 15000,
+  "httpResponseSizes": [128, 512, 2048, 8192]
+}

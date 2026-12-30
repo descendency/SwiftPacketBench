@@ -3,11 +3,15 @@ import Foundation
 import SwiftPacket
 
 enum Preset: String, CaseIterable {
-  case baseline, stress, mixed, conversations, encrypted, lan
+  case baseline, stress, mixed, conversations, encrypted, lan, enterprise
 
-  func workload(_ sessions: Int) throws -> Workload {
+  func workload(_ sessions: Int, seed: UInt64 = 1, profile: EnterpriseProfile = .init()) throws
+    -> Workload
+  {
     let scenario: Scenario
     switch self {
+    case .enterprise:
+      return try Workload(enterpriseSessions: sessions, seed: seed, profile: profile)
     case .lan: return try Workload(leases: sessions, vlan: 37)
     case .baseline: scenario = Scenario()
     case .stress: scenario = .stress
@@ -33,6 +37,9 @@ struct Arguments {
   var reader: Reader = .memory
   var preset: Preset = .baseline
   var sessions = 4096
+  var profile = EnterpriseProfile()
+  var seed: UInt64 = 1
+  var truth: URL?
   var destination: URL?
   var json = false
   var repeats = 1
@@ -43,11 +50,20 @@ struct Arguments {
   static let usage = """
     Usage: swift-packet-bench [preset] [options] [sessions] [new.pcap]
 
+           swift-packet-bench interfaces
+           swift-packet-bench record INTERFACE "BPF" MAX_PACKETS SECONDS new.pcap
+           swift-packet-bench replay file.pcap [--workers LIST] [--repeat N] [--warmup N]
+               [--batch-size N] [--in-flight N] [--unfused] (JSON output)
+           swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng
+           swift-packet-bench inspect file.pcap [command ...]
            swift-packet-bench compare before.json after.json [--max-slowdown PERCENT] [--json]
 
     Presets: \(Preset.allCases.map { "--" + $0.rawValue }.joined(separator: " "))
     Default: baseline with 4096 sessions (1...16000).
 
+    --profile PATH      Enterprise service mix and timing JSON.
+    --seed N            Enterprise fixture seed (UInt64, default 1).
+    --truth PATH        Write verified enterprise flow expectations to new JSON.
     --archive           Time writing and syncing a verified temporary pcap.
     --reader MODE       memory (default), file, dispatch or next. File modes
                         use a temporary pcap when no output path is given.
@@ -93,6 +109,20 @@ struct Arguments {
         continue
       }
       switch argument {
+      case "--profile":
+        guard let path = arguments.next() else { throw UsageError("--profile requires a path") }
+        profile = try JSONDecoder().decode(
+          EnterpriseProfile.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+      case "--seed":
+        guard let text = arguments.next(), let value = UInt64(text) else {
+          throw UsageError("--seed requires an unsigned 64-bit integer")
+        }
+        seed = value
+      case "--truth":
+        guard let path = arguments.next(), !path.isEmpty else {
+          throw UsageError("--truth requires a path")
+        }
+        truth = URL(fileURLWithPath: path)
       case "--archive": archive = true
       case "--reader":
         guard let value = arguments.next(), let mode = Reader(rawValue: value) else {
@@ -114,8 +144,16 @@ struct Arguments {
       default: throw UsageError("Unknown option \(argument)")
       }
     }
+    if preset != .enterprise
+      && (truth != nil || seen.contains("--seed") || seen.contains("--profile"))
+    {
+      throw UsageError("--profile, --seed and --truth require --enterprise")
+    }
     guard positional.count <= 2 else { throw UsageError("Too many positional arguments") }
     if let first = positional.first { sessions = try number(first, 1...16000, "sessions") }
     if positional.count == 2 { destination = URL(fileURLWithPath: positional[1]) }
+    if let truth, truth.standardizedFileURL == destination?.standardizedFileURL {
+      throw UsageError("Use distinct paths for capture and truth")
+    }
   }
 }

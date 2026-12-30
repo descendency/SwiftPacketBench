@@ -63,6 +63,8 @@ struct Results: Codable {
   let reader: String
   let archive: Bool
   let sessions: Int
+  let seed: UInt64?
+  let profile: EnterpriseProfile?
   let captureSHA256: String
   let packets: Int
   let frameBytes: Int
@@ -79,7 +81,7 @@ struct Results: Codable {
   let series: [Series]
 
   static func run(_ args: Arguments) async throws -> Self {
-    let workload = try args.preset.workload(args.sessions)
+    let workload = try args.preset.workload(args.sessions, seed: args.seed, profile: args.profile)
     let temporary = try args.reader != .memory && args.destination == nil ? TemporaryCapture() : nil
     defer { temporary?.remove() }
     let destination = args.destination ?? temporary?.url
@@ -118,6 +120,21 @@ struct Results: Codable {
         }
       }
     }
+    if let url = args.truth {
+      struct Manifest: Encodable {
+        let schemaVersion: Int
+        let seed: UInt64
+        let profile: EnterpriseProfile
+        let captureSHA256: String
+        let flows: [ExpectedFlow]
+      }
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+      let manifest = Manifest(
+        schemaVersion: 1, seed: args.seed, profile: args.profile, captureSHA256: digest,
+        flows: workload.expectedFlows)
+      try encoder.encode(manifest).write(to: url, options: .withoutOverwriting)
+    }
     let series = args.workers.indices.map { index in
       Series(
         workers: args.workers[index], samples: samples[index],
@@ -132,7 +149,8 @@ struct Results: Codable {
     return Self(
       schemaVersion: 1, swiftPacketVersion: SwiftPacket.version, build: build,
       preset: args.preset.rawValue, reader: args.reader.rawValue, archive: args.archive,
-      sessions: args.sessions,
+      sessions: args.sessions, seed: args.preset == .enterprise ? args.seed : nil,
+      profile: args.preset == .enterprise ? args.profile : nil,
       captureSHA256: digest,
       packets: workload.capture.count, frameBytes: workload.capture.frameBytes,
       flows: flowCount, datagrams: datagrams, httpMessages: workload.events.count,

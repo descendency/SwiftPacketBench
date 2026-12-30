@@ -1,4 +1,6 @@
+import BenchScenarios
 import Foundation
+import SwiftPacket
 import Testing
 
 @testable import PacketBench
@@ -141,4 +143,97 @@ func archiveReplay(mode: String) async throws {
   for sample in archived.series.flatMap(\.samples) {
     #expect(sample.archiveStallNanoseconds <= sample.retireNanoseconds)
   }
+}
+
+@Test func enterpriseExport() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let manifest = root.appendingPathComponent("truth.json")
+  let capture = root.appendingPathComponent("office.pcap")
+  let options = try Arguments([
+    "--enterprise", "5", "--seed", "0", "--truth", manifest.path, capture.path,
+  ])
+  let result = try await Results.run(options)
+  let json = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any]
+  #expect(json?["captureSHA256"] as? String == result.captureSHA256)
+  #expect(json?["seed"] as? Int == 0)
+  #expect((json?["flows"] as? [Any])?.count == 10)
+  #expect(try result.checkedMedians().count == 1)
+  for args in [
+    ["--seed", "1"], ["--enterprise", "--seed", "-1"], ["--truth", "a"],
+    ["--enterprise", "--truth", "a", "1", "a"],
+  ] {
+    #expect(throws: UsageError.self) { try Arguments(args) }
+  }
+}
+
+@Test func externalReplay() async throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let expected = try await Results.run(Arguments(["--enterprise", "9", url.path]))
+  let replay = try await Replay.run([
+    url.path, "--workers", "1,3", "--batch-size", "7",
+    "--repeat", "2", "--warmup", "1", "--unfused",
+  ])
+  #expect(replay.counts.flows == 18)
+  #expect(replay.counts.packets == expected.packets)
+  #expect(replay.captureSHA256 == expected.captureSHA256)
+  #expect(replay.series.map { $0.samples.count } == [2, 2])
+  await #expect(throws: UsageError.self) { try await Replay.run([url.path, "--archive"]) }
+}
+
+@Test func interactiveCaptureReport() async throws {
+  let fixture = try Preset.enterprise.workload(9)
+  let list = try await PacketList(data: fixture.capture.data)
+  let report = CaptureReport(list)
+  #expect(report.buckets.reduce(0) { $0 + $1.bytes } == fixture.capture.frameBytes)
+  #expect(report.buckets.reduce(0) { $0 + $1.packets } == fixture.capture.count)
+  #expect(report.latencyMS["TCP"]?.count == 9)
+  let html = try report.html()
+  #expect(html.contains("Traffic overview"))
+  #expect(!html.contains("example.test"))
+  let empty = CaptureReport(try list.filter("port 9999"))
+  #expect(empty.packets == 0 && empty.durationMS == 0)
+}
+
+@Test func boundedRecorder() async throws {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: file) }
+  let recording = try Recording(["lo0", "udp", "3", "10", file.path])
+  let input = try Preset.enterprise.workload(4).capture.data
+  let reader = try CaptureFileReader(data: input)
+  defer { reader.close() }
+  let n = try await recording.copy(reader)
+  #expect(n == 3)
+  let list = try await PacketList(data: Data(contentsOf: file))
+  let original = try await PacketList(data: input)
+  #expect(list.entries.map(\.record) == original.entries.prefix(3).map(\.record))
+  await #expect(throws: (any Error).self) { try await recording.copy(reader) }
+  #expect(throws: UsageError.self) { try Recording(["lo0", "", "3", "1", file.path]) }
+  #expect(throws: UsageError.self) { try Recording(["lo0", "udp", "0", "1", file.path]) }
+}
+
+@Test func inspectorBindingsAndStreams() async throws {
+  var profile = EnterpriseProfile()
+  profile.services = [.redis]
+  let workload = try Workload(enterpriseSessions: 2, profile: profile)
+  let packets = try await PacketList(data: workload.capture.data)
+  var inspector = Inspector(packets)
+  _ = try inspector.execute("filter tcp port 6379")
+  let index = try #require(inspector.selected.entries.first?.index)
+  let chunks = try #require(inspector.selected.follow(index))
+  #expect(chunks.filter { !$0.reverse }.flatMap { $0.data } == Array("*1\r\n$4\r\nPING\r\n".utf8))
+  #expect(chunks.filter { $0.reverse }.flatMap { $0.data } == Array("+PONG\r\n".utf8))
+  #expect(chunks.filter(\.end).count == 2)
+  #expect(chunks.allSatisfy { $0.gap == 0 })
+  #expect(try inspector.execute("follow \(index)").contains("sequence"))
+  #expect(throws: UsageError.self) { try inspector.execute("bind ip 256 DNS") }
+  #expect(throws: UsageError.self) { try inspector.execute("bind udp 123 NoSuchLayer") }
+  let ids = inspector.selected.entries.map(\.index)
+  _ = try inspector.execute("bind tcp 6379 DNS")
+  #expect(inspector.selected.entries.map(\.index) == ids)
+  #expect(inspector.selected.audit().exact < ids.count)
+  _ = try inspector.execute("bindings-reset")
+  #expect(inspector.selected.audit().exact == ids.count)
 }

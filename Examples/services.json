@@ -1,0 +1,8 @@
+{
+  "services": ["http", "smtp", "imap", "pop3", "ftp", "ldap", "smb", "redis", "mysql", "postgres", "http2", "modbus", "bgp"],
+  "applications": ["dns", "syslog", "sflow", "netflow5", "ntp", "coap", "sip"],
+  "concurrency": 32,
+  "startSpread": 80000,
+  "replyJitter": 5000,
+  "httpResponseSizes": [512, 1024]
+}

@@ -23,24 +23,29 @@ public struct Workload {
       for step in 0..<(wave.map(\.count).max() ?? 0) {
         for stream in wave where step < stream.count {
           let item = stream[step]
-          if let fact = item.fact {
-            discoveries[capture.count] = fact
-            eventFlows[capture.count] = item.key
-            if fact == .certificates { certificateEvents += 1 }
-            if fact.isTLS { tlsEvents += 1 } else { sshEvents += 1 }
-          }
-          if let event = item.event {
-            events[capture.count] = event
-            eventFlows[capture.count] = item.key
-            if !item.body.isEmpty { bodies[capture.count] = item.body }
-          }
-          if let check = item.check { checks[capture.count] = check }
-          try append(item.data, key: item.key, ip: !item.v6)
+          try record(item)
         }
       }
     }
   }
 
+  mutating func record(_ item: Item, time: UInt64? = nil) throws {
+    if let fact = item.fact {
+      discoveries[capture.count] = fact
+      eventFlows[capture.count] = item.key
+      if fact == .certificates { certificateEvents += 1 }
+      if fact.isTLS { tlsEvents += 1 } else { sshEvents += 1 }
+    }
+    if let event = item.event {
+      events[capture.count] = event
+      eventFlows[capture.count] = item.key
+      if !item.body.isEmpty { bodies[capture.count] = item.body }
+    }
+    if let check = item.check { checks[capture.count] = check }
+    try append(item.data, key: item.key, ip: !item.v6, time: time)
+  }
+
+  public internal(set) var expectedFlows: [ExpectedFlow] = []
   public internal(set) var capture = Capture()
   public private(set) var events: [Int: HTTPMessage.Kind] = [:]
   public private(set) var tlsEvents = 0
@@ -60,9 +65,10 @@ public struct Workload {
   var datagrams = 0
 
   mutating func append(
-    _ data: Data, key: ConnectionKey?, ip: Bool = true, transport: Bool = true, original: Int? = nil
+    _ data: Data, key: ConnectionKey?, ip: Bool = true, transport: Bool = true,
+    original: Int? = nil, time: UInt64? = nil
   ) throws {
-    try capture.append(raw: data, originalLength: original)
+    try capture.append(raw: data, originalLength: original, microseconds: time)
     if ip { validIP += 1 }
     if transport { validTransport += 1 }
     if let key {
@@ -71,7 +77,7 @@ public struct Workload {
     }
   }
 
-  private struct Item {
+  struct Item {
     let data: Data
     let key: ConnectionKey
     let event: HTTPMessage.Kind?
@@ -79,33 +85,45 @@ public struct Workload {
     var body = Data()
     var check: DatagramCheck?
     var fact: Discovery?
+    var reply = false
+    var newRequest = false
   }
 
-  private static func session(
-    _ index: Int, scenario: Scenario, transcripts: inout [TCPStreamKey: Data]
+  static func session(
+    _ index: Int, scenario: Scenario, responseSize: Int? = nil,
+    activity: EnterpriseProfile.Activity? = nil,
+    transcripts: inout [TCPStreamKey: Data]
   ) throws -> [Item] {
-    let host = UInt8(index % 254 + 1)
+    let host = UInt8(activity.map { (index / 2) % $0.clientsPerFamily + 1 } ?? (index % 254 + 1))
+    let serverID = UInt8(activity.map { (index / 2 / $0.clientsPerFamily) % $0.servers + 1 } ?? 1)
     let v6 = scenario.family == .ipv6 || (scenario.family == .alternating && index % 2 == 1)
     let port = UInt16(49152 + index)
     let network: Flow
     let client: Route
     let server: Route
-    let link = Ether()
+    let link =
+      activity == nil
+      ? Ether()
+      : Ether(
+        src: String(format: "02:01:00:00:%02x:%02x", v6 ? 6 : 4, Int(host)),
+        dst: String(format: "02:02:00:00:00:%02x", Int(serverID)))
     let back = Ether(src: link.dst, dst: link.src)
     if v6 {
-      let ip = IP6(src: "2001:db8:1::\(String(host, radix: 16))", dst: "2001:db8:2::1")
+      let ip = IP6(
+        src: "2001:db8:1::\(String(host, radix: 16))",
+        dst: "2001:db8:2::\(String(serverID, radix: 16))")
       client = .v6(link / ip)
       server = .v6(back / IP6(src: ip.dst, dst: ip.src))
       network = Flow(
         source: Endpoint(IPv6Address(high: 0x2001_0db8_0001_0000, low: UInt64(host))),
-        destination: Endpoint(IPv6Address(high: 0x2001_0db8_0002_0000, low: 1)))
+        destination: Endpoint(IPv6Address(high: 0x2001_0db8_0002_0000, low: UInt64(serverID))))
     } else {
-      let ip = IP4(src: "192.0.2.\(host)")
+      let ip = IP4(src: "192.0.2.\(host)", dst: "198.51.100.\(activity == nil ? 2 : serverID)")
       client = .v4(link / ip)
       server = .v4(back / IP4(src: ip.dst, dst: ip.src))
       network = Flow(
         source: Endpoint(IPv4Address(192, 0, 2, host)),
-        destination: Endpoint(IPv4Address(198, 51, 100, 2)))
+        destination: Endpoint(IPv4Address(198, 51, 100, activity == nil ? 2 : serverID)))
     }
     // SwiftPacket routes UDP 51820 to WireGuard before checking SIP and syslog.
     // The 16,000-session range ends at 65151, so the replacement is unique.
@@ -117,15 +135,27 @@ public struct Workload {
     }
     let group = scenario.family == .alternating ? index / 2 : index
     let service = scenario.services[group % scenario.services.count]
-    let destination = service.handshake?.port ?? 80
+    let application = EnterpriseStream(rawValue: service.rawValue)
+    let destination = application?.port ?? service.handshake?.port ?? 80
     let tcp = key(destination, .tcp)
     var items: [Item] = []
     func send(
       _ route: Route, _ segment: Segment, payload: Data = Data(), event: HTTPMessage.Kind? = nil,
       body: Data = Data()
     ) throws {
+      guard case .tcp(let src, let dst, let seq, let ack, let flags, let window, _) = segment
+      else { throw BenchError.invalidSchedule }
+      var wire = segment
+      if responseSize != nil && flags.contains(.syn) {
+        let mss: UInt8 = v6 ? 0xa0 : 0xb4
+        wire = .tcp(
+          src: src, dst: dst, seq: seq, ack: ack, flags: flags, window: window,
+          options: Data([2, 4, 5, mss, 4, 2, 1, 3, 3, 7, 1, 1]))
+      }
       items.append(
-        Item(data: try route.encode(segment, payload), key: tcp, event: event, v6: v6, body: body))
+        Item(
+          data: try route.encode(wire, payload), key: tcp, event: event,
+          v6: v6, body: body, reply: src == destination))
     }
     let first = scenario.initialSequence &+ 1
     try send(client, .tcp(src: port, dst: destination, seq: scenario.initialSequence))
@@ -134,52 +164,91 @@ public struct Workload {
     var clientNext = first
     var serverNext: UInt32 = 201
     if service == .http {
-      let target = "/bench/\(index)"
-      let method = scenario.httpBodies ? "POST" : "GET"
-      let body = scenario.httpBodies ? Data("session=\(index)".utf8) : Data()
-      let response = scenario.httpBodies ? Data("ok-\(index)".utf8) : Data()
-      let head = Data("\(method) \(target) HTTP/1.1\r\nHo".utf8)
-      let content = scenario.httpBodies ? "Content-Length: \(body.count)\r\n" : ""
-      let tail = Data("st: example.test\r\n\(content)\r\n".utf8) + body
-      let reply =
-        scenario.httpBodies
-        ? Data(
-          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n\(String(response.count - 2,radix:16))\r\n-\(index)\r\n0\r\n\r\n"
-            .utf8)
-        : Data("HTTP/1.1 204 No Content\r\n\r\n".utf8)
-      let parts =
-        scenario.parts == 2 ? [head, tail] : [Data(head.prefix(4)), Data(head.dropFirst(4)), tail]
-      var seen = Set<Int>()
-      for part in scenario.delivery {
-        let offset = parts.prefix(part).reduce(0) { $0 + $1.count }
-        let complete = seen.insert(part).inserted && seen.count == parts.count
-        let flags: Flags = part == parts.count - 1 ? [.psh, .ack] : .ack
+      for request in 0..<(activity?.requestsPerConnection ?? 1) {
+        let begin = items.count
+        let target = "/bench/\(index)" + (request == 0 ? "" : "/\(request)")
+        let method = scenario.httpBodies ? "POST" : "GET"
+        let body = scenario.httpBodies ? Data("session=\(index)".utf8) : Data()
+        let response =
+          responseSize.map { Data(repeating: UInt8(65 + index % 26), count: $0) }
+          ?? (scenario.httpBodies ? Data("ok-\(index)".utf8) : Data())
+        let head = Data("\(method) \(target) HTTP/1.1\r\nHo".utf8)
+        let content = scenario.httpBodies ? "Content-Length: \(body.count)\r\n" : ""
+        let tail = Data("st: example.test\r\n\(content)\r\n".utf8) + body
+        let reply: Data
+        if responseSize != nil {
+          reply =
+            Data(
+              "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(response.count)\r\n\r\n"
+                .utf8) + response
+        } else {
+          reply =
+            scenario.httpBodies
+            ? Data(
+              "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n\(String(response.count - 2,radix:16))\r\n-\(index)\r\n0\r\n\r\n"
+                .utf8)
+            : Data("HTTP/1.1 204 No Content\r\n\r\n".utf8)
+        }
+        let parts =
+          scenario.parts == 2
+          ? [head, tail] : [Data(head.prefix(4)), Data(head.dropFirst(4)), tail]
+        var seen = Set<Int>()
+        for part in scenario.delivery {
+          let offset = parts.prefix(part).reduce(0) { $0 + $1.count }
+          let complete = seen.insert(part).inserted && seen.count == parts.count
+          let flags: Flags = part == parts.count - 1 ? [.psh, .ack] : .ack
+          try send(
+            client,
+            .tcp(
+              src: port, dst: 80, seq: clientNext &+ UInt32(offset), ack: serverNext, flags: flags),
+            payload: parts[part],
+            event: complete ? .request(method: method, target: target, version: "HTTP/1.1") : nil,
+            body: complete ? body : Data())
+        }
+        let end = clientNext &+ UInt32(head.count + tail.count)
+        let ok = !response.isEmpty
+        for offset in stride(from: 0, to: reply.count, by: 1400) {
+          let chunk = Data(reply.dropFirst(offset).prefix(1400))
+          let last = offset + chunk.count == reply.count
+          try send(
+            server,
+            .tcp(
+              src: 80, dst: port, seq: serverNext &+ UInt32(offset), ack: end,
+              flags: last ? [.psh, .ack] : .ack), payload: chunk,
+            event: last
+              ? .response(
+                version: "HTTP/1.1", statusCode: ok ? 200 : 204,
+                reason: ok ? "OK" : "No Content") : nil, body: last ? response : Data())
+        }
         try send(
-          client, .tcp(src: port, dst: 80, seq: first &+ UInt32(offset), ack: 201, flags: flags),
-          payload: parts[part],
-          event: complete ? .request(method: method, target: target, version: "HTTP/1.1") : nil,
-          body: complete ? body : Data())
+          client,
+          .tcp(src: port, dst: 80, seq: end, ack: serverNext &+ UInt32(reply.count), flags: .ack))
+        clientNext = end
+        serverNext &+= UInt32(reply.count)
+        items[begin].newRequest = request > 0
       }
-      let end = first &+ UInt32(head.count + tail.count)
-      try send(
-        server, .tcp(src: 80, dst: port, seq: 201, ack: end, flags: [.psh, .ack]), payload: reply,
-        event: .response(
-          version: "HTTP/1.1", statusCode: scenario.httpBodies ? 200 : 204,
-          reason: scenario.httpBodies ? "OK" : "No Content"), body: response)
-      try send(
-        client, .tcp(src: port, dst: 80, seq: end, ack: 201 + UInt32(reply.count), flags: .ack))
-      clientNext = end
-      serverNext += UInt32(reply.count)
-    } else if let handshake = service.handshake {
+    } else {
+      let flights: [Handshake.Flight]
+      if let application {
+        flights = application.flights(session: UInt16(index))
+        for flight in flights { try application.validate(flight, session: UInt16(index)) }
+      } else if let handshake = service.handshake {
+        flights = try handshake.flights(session: UInt32(index))
+      } else {
+        throw BenchError.invalidSchedule
+      }
       let outgoing = TCPStreamKey(
         network: network,
         transport: Flow(source: Endpoint(port: port), destination: Endpoint(port: destination)))
-      for (number, flight) in try handshake.flights(session: UInt32(index)).enumerated() {
+      for (number, flight) in flights.enumerated() {
         let fact = Discovery.expected(service, number, index)
         let data = flight.bytes
         transcripts[flight.server ? outgoing.reversed : outgoing, default: Data()] += data
         let parts: [Data]
-        if fact != nil {
+        if application != nil {
+          let split = data.count / 2
+          parts = [Data(data.prefix(split)), Data(data.dropFirst(split))]
+        } else if fact != nil {
           let cut = data.count / 2
           parts =
             scenario.parts == 2
@@ -189,7 +258,7 @@ public struct Workload {
           parts = [data]
         }
         var seen = Set<Int>()
-        for part in fact == nil ? [0] : scenario.delivery {
+        for part in application != nil ? [0, 1] : (fact == nil ? [0] : scenario.delivery) {
           let offset = UInt32(parts.prefix(part).reduce(0) { $0 + $1.count })
           let complete = seen.insert(part).inserted && seen.count == parts.count
           let segment =
@@ -201,7 +270,10 @@ public struct Workload {
               src: port, dst: destination, seq: clientNext &+ offset, ack: serverNext,
               flags: [.psh, .ack])
           let raw = try (flight.server ? server : client).encode(segment, parts[part])
-          items.append(Item(data: raw, key: tcp, event: nil, v6: v6, fact: complete ? fact : nil))
+          items.append(
+            Item(
+              data: raw, key: tcp, event: nil, v6: v6, fact: complete ? fact : nil,
+              reply: flight.server))
         }
         if flight.server {
           serverNext &+= UInt32(data.count)
@@ -257,10 +329,15 @@ public struct Workload {
         ? nil
         : DatagramCheck(
           tunnel: tunnel, app: app, v6: v6, payload: payload, reply: reply, clientPort: udpPort)
-      items.append(Item(data: data, key: key(dst, .udp), event: nil, v6: v6, check: check))
+      items.append(
+        Item(data: data, key: key(dst, .udp), event: nil, v6: v6, check: check, reply: reply))
     }
     try datagram(bytes, reply: false)
-    if scenario.replies, let response = try app?.response(clientPort: udpPort) {
+    if scenario.replies,
+      let response = try app?.response(
+        clientPort: udpPort, dnsAddress: responseSize != nil ? network.destination.description : nil
+      )
+    {
       try datagram(response, reply: true)
     }
     return items
