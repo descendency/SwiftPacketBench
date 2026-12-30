@@ -24,12 +24,20 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `dns-tcp` | 96 | 88 (91.7%) | The same as `dns` |
 | `tls` | 117 | 107 (91.5%) | Anonymous and SRP exchanges, X448, DEFLATE, maximum fragment length, heartbeat, delegated credentials, raw public keys, accepted Encrypted ClientHello, `record_overflow` |
 | `ssh` | 95 | 88 (92.6%) | zlib compression, security keys, GSSAPI key exchange and login, `UNIMPLEMENTED`, `xon-xoff`, tunnel channels |
+| `smtp` | 87 | 84 (96.6%) | Implicit TLS, GSSAPI, S/MIME encryption |
+| `imap` | 102 | 98 (96.1%) | The same as `smtp`, and `COMPRESS` |
+| `pop3` | 58 | 55 (94.8%) | The same as `smtp` |
+| `ftp` | 111 | 102 (91.9%) | Implicit TLS, EBCDIC, record structure, block and compressed modes, `CCC`, codes 110, 232 and 551 |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
 
 TLS covers SSL 3.0 through TLS 1.3 with full and resumed handshakes, early data, client certificates, key updates, renegotiation and alerts. SSH covers version exchange, key exchange and rekeying, logins, shells, commands, file transfer, forwarding and disconnects. Each case is one whole connection.
 
-The other 20 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
+The mail models cover logins, STARTTLS, message transfer, mailbox commands and refusals. They carry 13 kinds of MIME message, from plain text to signed mail and delivery reports. Digests in logins and DKIM signatures prove nothing, but the DKIM body hash is right.
+
+FTP opens a second connection for each transfer, from the client in passive mode and from server port 20 in active mode. The data connections have `"protocol": "ftp-data"` in the truth file. The last reply on the control connection waits for the data. Protected sessions encrypt both.
+
+The other 16 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
 
 DNSSEC and TLSA records have valid layouts, but their keys and signatures prove nothing. Compressed HTTP bodies use stored blocks, which every decoder accepts but which do not shrink the content.
 
@@ -49,7 +57,7 @@ jq -r 'select(.protocol == "tls") | .keyLog[]?' flows.jsonl > keys.txt
 
 ## Profiles
 
-[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every HTTP, DNS, TLS and SSH case. The weights and sizes in both files are estimates and not measurements of a real network.
+[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every case of the models with a behaviour list. The weights and sizes in both files are estimates and not measurements of a real network.
 
 | Field | Meaning |
 | --- | --- |
@@ -85,11 +93,11 @@ Edits do not make the other side react. A dropped segment stays lost unless you 
 
 ## Expected records
 
-Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
+Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
@@ -108,10 +116,13 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does. SwiftFlow 0.12.0 reports the later messages of an incremental zone transfer (IXFR) as unmatched transactions, so the coverage profile needs a newer version.
 
-SwiftFlow 0.13.0 has two known gaps. `flow-check` counts them under `gaps` and does not fail:
+SwiftFlow 0.13.0 has these known gaps. `flow-check` counts them under `gaps` and does not fail:
 
 - It reports the SSH host key and its fingerprint only when the server sends its key exchange reply together with its first key exchange message.
 - It reports a handshake up to TLS 1.2 as successful although the client rejects the certificate with an alert in clear text.
+- It reports an FTP transfer at its first reply, so a transfer that fails later appears as successful.
+- It does not read `EPRT`, and it names the data endpoint for `RETR`, `STOR` and `APPE` only.
+- It leaves out the POP3 command `UTF8`.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
 
@@ -128,6 +139,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 | Difference | Cause |
 | --- | --- |
 | An HTTP/2 connection adds a `PRI *` request to `http.log` | SwiftPacket 0.7.0 reads the HTTP/2 preface as HTTP/1.1 |
+| Mail and FTP sessions with STARTTLS have no `ssl.log` record | SwiftBeat does not register SwiftFlow's mail and FTP analyzers. It writes no `smtp.log` or `ftp.log` either |
 | `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
 
 ## Limits
@@ -142,7 +154,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 | --- | --- | --- |
 | 22 | Flow engine, scripts, coverage measure, HTTP/1.1 and DNS in depth | Done |
 | 23 | TLS and SSH in depth | Done |
-| 24 | Mail and file transfer: SMTP, IMAP, POP3, FTP | Planned |
+| 24 | Mail and file transfer: SMTP, IMAP, POP3, FTP | Done |
 | 25 | Windows and directory: SMB, LDAP, Kerberos, TACACS+ | Planned |
 | 26 | HTTP/2, QUIC and HTTP/3 | Planned |
 | 27 | Databases: Redis, MySQL, PostgreSQL | Planned |

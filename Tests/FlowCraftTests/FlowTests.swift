@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 5541)
-  #expect(hash == 11_100_604_531_060_857_979)
+  #expect(result.packets.count == 7150)
+  #expect(hash == 14_477_448_293_011_142_628)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -108,14 +108,10 @@ private func script(
           server: v6 ? "2001:db8::2" : "10.0.0.2")
         connection.protocol = model.name
         connection.cases = [item.name]
-        // A script cannot start the second connection of this case.
-        if model.name == "dns", item.name == "truncated" {
-          #expect(throws: FlowError.self) { try FlowStream(script: FlowScript([connection])) }
-          continue
-        }
-        let flow = try #require(try generate(FlowStream(script: FlowScript([connection]))).flows.first)
-        // An SSH scanner leaves after the server's version without sending anything.
-        let sends = item.name != "stopped.version"
+        let flows = try generate(FlowStream(script: FlowScript([connection]))).flows
+        let flow = try #require(flows.first { $0.name == item.name })
+        // These servers speak first, and the client leaves without sending anything.
+        let sends = !["stopped.version", "too-many"].contains(item.name)
         #expect(flow.serverPort == model.port && (flow.fromClient.payloadBytes > 0) == sends)
         #expect(Set(flow.behaviours).isSubset(of: known), "\(model.name) \(item.name) \(flow.behaviours)")
         #expect(model.behaviours.isEmpty == flow.behaviours.isEmpty, "\(model.name) \(item.name)")
@@ -125,7 +121,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 400)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 1000)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -143,6 +139,15 @@ private func script(
     missing["ssh"] == [
       "transport.unimplemented", "compression.zlib", "auth.security-key", "auth.gssapi", "kex.gssapi",
       "request.xon-xoff", "channel.tun@openssh.com",
+    ])
+  let mail = ["session.implicit-tls", "auth.GSSAPI", "content.smime-encrypted"]
+  #expect(missing["smtp"] == mail)
+  #expect(missing["pop3"] == mail)
+  #expect(missing["imap"].map { Set($0) } == Set(mail + ["command.COMPRESS"]))
+  #expect(
+    missing["ftp"].map { Set($0) } == [
+      "code.110", "code.551", "type.ebcdic", "structure.record", "mode.block", "mode.compressed",
+      "command.CCC", "code.232", "session.implicit-tls",
     ])
   #expect(
     missing["http"] == [
@@ -387,4 +392,32 @@ private func script(
   // An unreadable cipher proves nothing about the messages inside.
   #expect(try !flow("tls", "aes-ccm").behaviours.contains { $0.hasPrefix("certificate.") })
   #expect(try !flow("ssh", "chacha20").behaviours.contains { $0.hasPrefix("auth.") })
+}
+
+/// Each transfer names an endpoint, and one further connection must use it.
+@Test func transfersOpenDataConnections() throws {
+  for v6 in [false, true] {
+    for name in ["active", "extended", "download", "protected"] {
+      var connection = FlowScript.Connection(
+        name, start: 0, client: v6 ? "2001:db8::1" : "10.0.0.1", clientPort: 50000,
+        server: v6 ? "2001:db8::2" : "10.0.0.2")
+      connection.protocol = "ftp"
+      connection.cases = [name]
+      let flows = try generate(FlowStream(script: FlowScript([connection]))).flows
+      let control = try #require(flows.first { $0.name == name })
+      let data = flows.filter { $0.protocol == "ftp-data" }
+      #expect(data.count == (name == "download" ? 1 : 2))
+      #expect(data.allSatisfy { control.firstMicrosecond < $0.firstMicrosecond && $0.lastMicrosecond < control.lastMicrosecond })
+      if name == "active" {
+        #expect(data.allSatisfy { $0.client == control.server && $0.clientPort == 20 })
+      }
+      if name != "protected" {
+        let announced = Set(control.transactions.compactMap { $0.fields?["data_channel"] })
+        let used = Set(data.map { "\($0.server.contains(":") ? "[\($0.server)]" : $0.server):\($0.serverPort)" })
+        #expect(announced == used)
+      }
+      // The keys of a protected transfer belong to its own connection.
+      #expect(data.allSatisfy { ($0.keyLog != nil) == (name == "protected") })
+    }
+  }
 }

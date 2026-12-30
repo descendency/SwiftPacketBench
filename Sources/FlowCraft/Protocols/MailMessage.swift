@@ -1,0 +1,203 @@
+import Foundation
+import PacketCraft
+
+#if canImport(CryptoKit)
+  import CryptoKit
+#else
+  import Crypto
+#endif
+
+/// Internet messages of RFC 5322 with the MIME structures that mail programs send.
+enum MailMessage: String, CaseIterable {
+  case plain, quotedPrintable, alternative, attachment, related, calendar, forwarded
+  case report, receipt, pgpSigned, smimeSigned, dkim, dotted
+
+  /// The behaviour that a message of this form shows.
+  var behaviour: String {
+    switch self {
+    case .plain: "content.text"
+    case .quotedPrintable: "content.quoted-printable"
+    case .alternative: "content.alternative"
+    case .attachment: "content.attachment"
+    case .related: "content.related"
+    case .calendar: "content.calendar"
+    case .forwarded: "content.forwarded"
+    case .report: "content.delivery-report"
+    case .receipt: "content.read-receipt"
+    case .pgpSigned: "content.pgp-signed"
+    case .smimeSigned: "content.smime-signed"
+    case .dkim: "content.dkim"
+    case .dotted: "content.dot-stuffed"
+    }
+  }
+
+  static let behaviours: KeyValuePairs<String, String> = [
+    "RFC 5322": "content.text", "RFC 5321 section 4.5.2": "content.dot-stuffed",
+    "RFC 2045": "content.quoted-printable", "RFC 2046": "content.alternative content.attachment content.forwarded",
+    "RFC 2387": "content.related", "RFC 6047": "content.calendar", "RFC 3464": "content.delivery-report",
+    "RFC 8098": "content.read-receipt", "RFC 3156": "content.pgp-signed",
+    "RFC 8551": "content.smime-signed content.smime-encrypted", "RFC 6376": "content.dkim",
+  ]
+
+  /// The largest attachment.
+  static let limit = 1 << 24
+
+  func content(
+    from: String = "alice@example.test", to: String = "bob@example.net", size: Int,
+    _ rng: inout FixtureRandom
+  ) -> Content {
+    let number = rng.next() % 1_000_000
+    let mark = "=_part_\(number)"
+    var fields = [
+      "Date: Tue, 14 Nov 2023 22:13:20 +0000", "From: <\(from)>", "To: <\(to)>",
+      "Message-ID: <\(number)@example.test>", "MIME-Version: 1.0",
+    ]
+    let line = "The quick brown fox jumps over the lazy dog near the quiet river bank.\r\n"
+    let lines = max(1, min(size, Self.limit) / 72)
+    var text = Content()
+    if lines > 100 {
+      // Long texts repeat one block, which keeps them small in memory.
+      text = Content(String(repeating: line, count: lines))
+    } else {
+      for index in 0..<lines { text.append("\(index + 1) " + line) }
+    }
+    func part(_ headers: String..., body: Content) -> Content {
+      var result = Content("--\(mark)\r\n" + headers.map { $0 + "\r\n" }.joined() + "\r\n")
+      result.append(body)
+      result.append("\r\n")
+      return result
+    }
+    func parts(_ kind: String, _ items: Content...) -> Content {
+      fields.append("Content-Type: multipart/\(kind); boundary=\"\(mark)\"")
+      var result = Content("This is a multi-part message.\r\n")
+      for item in items { result.append(item) }
+      result.append("--\(mark)--\r\n")
+      return result
+    }
+    func binary(_ count: Int) -> Content {
+      // 57 bytes fill one line of base64.
+      let row = Data(rng.bytes(57)).base64EncodedString() + "\r\n"
+      return Content(String(repeating: row, count: max(1, count / 57)))
+    }
+    let note = Content("See below.\r\n")
+    var subject = "Status \(number)"
+    let body: Content
+    switch self {
+    case .plain:
+      fields.append("Content-Type: text/plain; charset=us-ascii")
+      body = text
+    case .quotedPrintable:
+      subject = "=?UTF-8?Q?Gr=C3=BC=C3=9Fe_\(number)?="
+      fields += ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: quoted-printable"]
+      body = Content("Sch=C3=B6ne Gr=C3=BC=C3=9Fe =\r\nund bis bald\r\n") + text
+    case .alternative:
+      body = parts(
+        "alternative", part("Content-Type: text/plain", body: text),
+        part("Content-Type: text/html", body: Content("<html><body>") + text + Content("</body></html>")))
+    case .attachment:
+      body = parts(
+        "mixed", part("Content-Type: text/plain", body: note),
+        part(
+          "Content-Type: application/pdf; name=\"report.pdf\"", "Content-Transfer-Encoding: base64",
+          "Content-Disposition: attachment; filename=\"report.pdf\"", body: binary(min(size, Self.limit))))
+    case .related:
+      body = parts(
+        "related",
+        part("Content-Type: text/html", body: Content("<html><img src=\"cid:logo@example.test\"></html>")),
+        part(
+          "Content-Type: image/png", "Content-ID: <logo@example.test>",
+          "Content-Transfer-Encoding: base64", body: binary(500)))
+    case .calendar:
+      let event = """
+        BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//example//bench//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r
+        UID:\(number)@example.test\r\nDTSTAMP:20231114T221320Z\r\nDTSTART:20231116T090000Z\r
+        SUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n
+        """
+      body = parts(
+        "alternative", part("Content-Type: text/plain", body: note),
+        part("Content-Type: text/calendar; method=REQUEST", body: Content(event)))
+    case .forwarded:
+      let inner = Content(
+        "From: <carol@example.net>\r\nTo: <\(from)>\r\nSubject: Original\r\n"
+          + "Date: Mon, 13 Nov 2023 10:00:00 +0000\r\n\r\n") + text
+      body = parts(
+        "mixed", part("Content-Type: text/plain", body: note),
+        part("Content-Type: message/rfc822", body: inner))
+    case .report:
+      subject = "Undelivered Mail Returned to Sender"
+      let status = """
+        Reporting-MTA: dns; mail.example.test\r\n\r\nFinal-Recipient: rfc822; nobody@example.net\r
+        Action: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 No such user\r\n
+        """
+      body = parts(
+        "report; report-type=delivery-status", part("Content-Type: text/plain", body: note),
+        part("Content-Type: message/delivery-status", body: Content(status)))
+    case .receipt:
+      let receipt = """
+        Final-Recipient: rfc822;\(from)\r\nOriginal-Message-ID: <1@example.net>\r
+        Disposition: manual-action/MDN-sent-manually; displayed\r\n
+        """
+      body = parts(
+        "report; report-type=disposition-notification", part("Content-Type: text/plain", body: note),
+        part("Content-Type: message/disposition-notification", body: Content(receipt)))
+    case .pgpSigned:
+      let armor =
+        "-----BEGIN PGP SIGNATURE-----\r\n\r\n" + Data(rng.bytes(45)).base64EncodedString()
+        + "\r\n=abcd\r\n-----END PGP SIGNATURE-----\r\n"
+      body = parts(
+        "signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"",
+        part("Content-Type: text/plain", body: text),
+        part("Content-Type: application/pgp-signature; name=\"signature.asc\"", body: Content(armor)))
+    case .smimeSigned:
+      body = parts(
+        "signed; micalg=sha-256; protocol=\"application/pkcs7-signature\"",
+        part("Content-Type: text/plain", body: text),
+        part(
+          "Content-Type: application/pkcs7-signature; name=\"smime.p7s\"",
+          "Content-Transfer-Encoding: base64", body: binary(1500)))
+    case .dkim:
+      fields.append("Content-Type: text/plain")
+      body = text
+      let hash = Data(SHA256.hash(data: body.bytes)).base64EncodedString()
+      // The body hash is right. The signature is random.
+      fields.insert(
+        "DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.test; s=bench;\r\n"
+          + "\th=from:to:subject:date; bh=\(hash);\r\n\tb=\(Data(rng.bytes(256)).base64EncodedString())",
+        at: 0)
+    case .dotted:
+      fields.append("Content-Type: text/plain")
+      body = Content("One line follows with a dot.\r\n.\r\n.hidden\r\n..two\r\n") + text
+    }
+    return Content((fields + ["Subject: \(subject)", "", ""]).joined(separator: "\r\n")) + body
+  }
+
+  /// The message with escaped dots and the final line of SMTP and POP3.
+  static func stuffed(_ message: Content) -> Content {
+    var result = Content()
+    for part in message.parts {
+      guard case .bytes(let bytes) = part else { continue }
+      var fresh = result.count == 0 || result.endsLine
+      if !fresh && !bytes.contains(46) {
+        result.append(bytes)
+        continue
+      }
+      var copy = [UInt8]()
+      copy.reserveCapacity(bytes.count + 8)
+      for byte in bytes {
+        if fresh && byte == 46 { copy.append(46) }
+        copy.append(byte)
+        fresh = byte == 10
+      }
+      result.append(copy)
+    }
+    result.append(".\r\n")
+    return result
+  }
+}
+
+extension Content {
+  fileprivate var endsLine: Bool {
+    if case .bytes(let bytes)? = parts.last { return bytes.last == 10 }
+    return false
+  }
+}

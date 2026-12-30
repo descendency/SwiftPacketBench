@@ -38,26 +38,38 @@ public protocol ProtocolModel: Sendable {
 public struct ConversationBuilder {
   let model: any ProtocolModel
   public internal(set) var conversation: Conversation
-  /// Connections that this one causes, such as DNS over TCP after a truncated answer.
-  /// Each starts when the client has received the numbered message.
-  var followUps: [(message: Int, conversation: Conversation)] = []
+  /// A connection that this one causes, such as DNS over TCP after a truncated answer.
+  struct FollowUp {
+    /// The connection starts when this message has arrived.
+    var message: Int
+    var conversation: Conversation
+    /// Keep the server port of the conversation instead of the port of the service.
+    var ownPort = false
+    /// The server connects from this port to the client, at the port of the conversation.
+    var fromServerPort: UInt16?
+  }
+  var followUps: [FollowUp] = []
+  /// Messages that will travel inside TLS.
+  private var secured: [Message]?
   public private(set) var isFinished = false
   var rng: FixtureRandom
   let client, server: String
   let shape: FlowProfile.Shape
+  let roundTrip: UInt64
   /// Exchanges so far, for names that must differ.
   private(set) var turn = 0
   private var think: UInt64 = 0
 
   init(
     _ model: any ProtocolModel, rng: FixtureRandom, client: String, server: String,
-    shape: FlowProfile.Shape
+    shape: FlowProfile.Shape, roundTrip: UInt64 = 500
   ) {
     self.model = model
     self.rng = rng
     self.client = client
     self.server = server
     self.shape = shape
+    self.roundTrip = roundTrip
     conversation = Conversation(model.transport, serverPort: model.port)
     conversation.protocol = model.name
   }
@@ -74,14 +86,58 @@ public struct ConversationBuilder {
     turn += 1
   }
 
+  mutating func send(_ message: Message) {
+    if secured != nil { secured!.append(message) } else { conversation.messages.append(message) }
+  }
   mutating func client(_ content: Content, pause: UInt64 = 0) {
-    conversation.messages.append(Message(fromServer: false, content, pause: pause))
+    send(Message(fromServer: false, content, pause: pause))
   }
   mutating func server(_ content: Content, pause: UInt64 = 0) {
-    conversation.messages.append(Message(fromServer: true, content, pause: pause))
+    send(Message(fromServer: true, content, pause: pause))
   }
+  /// A monitor sees no transactions inside TLS.
   mutating func expect(_ transaction: ExpectedTransaction) {
-    conversation.transactions.append(transaction)
+    if secured == nil { conversation.transactions.append(transaction) }
+  }
+  var isSecured: Bool { secured != nil }
+  /// Position of the latest message, for follow-up connections.
+  var lastMessage: Int { (secured ?? conversation.messages).count - 1 }
+
+  /// Continues the connection inside TLS, with the messages that `body` sends.
+  mutating func secure(_ options: TLSOptions, _ body: (inout Self) throws -> Void) throws {
+    let earlier = followUps.count
+    secured = []
+    try body(&self)
+    var options = options
+    options.script = secured
+    secured = nil
+    let behaviours = conversation.behaviours
+    let places = try TLSSession.write(options, &self)
+    conversation.behaviours = behaviours
+    for index in earlier..<followUps.count { followUps[index].message = places[followUps[index].message] }
+  }
+
+  /// A separate connection between the same hosts, with its own messages.
+  mutating func other(
+    _ name: String, port: UInt16, _ body: (inout Self) throws -> Void
+  ) rethrows -> Conversation {
+    var other = ConversationBuilder(
+      model, rng: rng, client: client, server: server, shape: shape, roundTrip: roundTrip)
+    other.conversation = Conversation(.tcp, serverPort: port)
+    other.conversation.protocol = name
+    try body(&other)
+    rng = other.rng
+    return other.conversation
+  }
+
+  /// How long a connection takes from its first packet to its last.
+  func duration(_ conversation: Conversation) -> UInt64 {
+    var packets = FlowPackets(
+      conversation, start: 0, roundTrip: roundTrip, segmentSize: client.contains(":") ? 1440 : 1460,
+      clientSequence: 0, serverSequence: 0)
+    var last: UInt64 = 0
+    while let step = packets.next() { last = step.time }
+    return last
   }
   mutating func cover(_ names: String...) { conversation.behaviours.formUnion(names) }
   mutating func cover(_ names: [String]) { conversation.behaviours.formUnion(names) }
@@ -101,7 +157,8 @@ public struct ConversationBuilder {
 /// Every protocol that a profile or script can name.
 public enum ProtocolCatalog {
   public static let models: [any ProtocolModel] =
-    [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), TLSModel(), SSHModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
+    [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), TLSModel(), SSHModel(),
+      SMTPModel(), IMAPModel(), POP3Model(), FTPModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
     + SampleModel.all
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })

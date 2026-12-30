@@ -154,18 +154,32 @@ final class Verifier: @unchecked Sendable {
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
+          if let gap = Self.unseen(item) {
+            gaps[gap, default: 0] += 1
+            continue
+          }
           let list = left.map { "\($0.type) \($0.query ?? "") -> \($0.response ?? "") \($0.status.rawValue)" }
           report("\(match.expected.name) flow \(match.expected.id): no transaction \(item) in \(list)")
           return true
         }
         let twin = left.remove(at: place)
         if twin.status.rawValue != item.outcome.rawValue {
-          gaps["tls: a certificate that the client rejects is reported as ok", default: 0] += 1
+          let gap =
+            item.kind == "tls"
+            ? "tls: a certificate that the client rejects is reported as ok"
+            : "ftp: a transfer that fails after its first reply is reported as ok"
+          gaps[gap, default: 0] += 1
         }
-        for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key }) {
+        for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key })
+        where name != "preliminary" {
           let seen = Self.field(name, of: twin)
           if seen == nil, name.hasPrefix("host_key") {
-            gaps["ssh: \(name) is missing", default: 0] += 1
+            gaps["\(item.kind): \(name) is missing", default: 0] += 1
+          } else if name == "data_channel", seen != value,
+            seen == nil || value.contains(match.expected.client)
+          {
+            // SwiftFlow does not read EPRT, and names the endpoint only for some commands.
+            gaps["ftp: data_channel is missing or from an earlier transfer", default: 0] += 1
           } else if seen != value, seen == nil || Self.numbers[value] != seen {
             report(
               "\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is "
@@ -201,6 +215,19 @@ final class Verifier: @unchecked Sendable {
     case "hasshServer": found.bufferText(.sshHasshServer)
     case "host_key_alg": found.bufferText(.sshHostKeyAlgorithm)
     case "host_key": found.bufferText(.sshHostKeyFingerprint)
+    case "helo": found.bufferText(.mailHelo)
+    case "mailfrom": found.bufferText(.mailFrom)
+    case "rcptto": found.bufferText(.mailTo)
+    case "user": found.bufferText(.ftpUser)
+    case "arg": found.bufferText(.ftpFilename)
+    case "data_channel":
+      found.bufferText(.ftpDataEndpoint).map { text in
+        // SwiftFlow writes IPv6 addresses without brackets after EPSV.
+        guard !text.hasPrefix("["), text.filter({ $0 == ":" }).count > 1,
+          let colon = text.lastIndex(of: ":")
+        else { return text }
+        return "[\(text[..<colon])]\(text[colon...])"
+      }
     default: nil
     }
   }
@@ -212,9 +239,21 @@ final class Verifier: @unchecked Sendable {
     "unknown_psk_identity": "alert-115",
   ]
 
+  /// Transactions that SwiftFlow is known to leave out.
+  private static func unseen(_ wanted: ExpectedTransaction) -> String? {
+    // Its commands consist of letters only.
+    wanted.kind == "pop3" && wanted.request == "UTF8" ? "pop3: UTF8 is not reported" : nil
+  }
+
   private static func agree(_ wanted: ExpectedTransaction, _ found: SwiftFlowCore.Transaction) -> Bool {
     // SwiftFlow reports a TLS handshake before the client can reject the certificate.
     let early = wanted.kind == "tls" && wanted.outcome == .error && found.status == .ok
+    // SwiftFlow reports a file transfer at its first reply, and not at its last.
+    if wanted.kind == "ftp", let first = wanted.fields?["preliminary"], found.type == "ftp",
+      found.query == wanted.request, found.response == first
+    {
+      return true
+    }
     guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue || early else {
       return false
     }

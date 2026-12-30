@@ -8,7 +8,9 @@ The second form generates the example flows, checks them twice for identical byt
 them to prove that this checker notices. Requires the Python packages h11, dnspython and cryptography.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
-FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message. Every behaviour that a flow claims must be visible in its bytes.
+FlowLines.py reads mail and FTP. FlowSecrets.py decrypts
+TLS and SSH with the logged secrets, and checks each Finished message.
+Every behaviour that a flow claims must be visible in its bytes.
 """
 
 import base64
@@ -32,6 +34,7 @@ import dns.message
 import dns.rdatatype
 import h11
 
+import FlowLines
 import FlowSecrets
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
@@ -543,10 +546,14 @@ def verify(capture, truth_path):
     for flow in flows:
         try:
             checked[check_flow(flow, proven)] += 1
-        except (Mismatch, h11.ProtocolError, dns.exception.DNSException) as error:
+        except (Mismatch, h11.ProtocolError, dns.exception.DNSException, FlowSecrets.Bad) as error:
             truth = flow.truth
             raise Mismatch(
                 f"Flow {truth['id']} ({truth['name']}): {type(error).__name__}: {error}") from error
+    try:
+        FlowLines.check_transfers(flows)
+    except FlowSecrets.Bad as error:
+        raise Mismatch(str(error)) from error
     lines = [f"{len(flows)} flows and {count} packets match: "
              + ", ".join(f"{number} {name}" for name, number in sorted(checked.items()))]
     for name, behaviours in sorted(proven.items()):
@@ -570,10 +577,13 @@ def check_flow(flow, proven):
     if truth.get("protocol") in ("tls", "ssh") and (client or server):
         kind = truth["protocol"]
         read_stream = FlowSecrets.check_tls if kind == "tls" else FlowSecrets.check_ssh
-        try:
-            seen, found = read_stream(client, server, marks, truth.get("keyLog", []))
-        except FlowSecrets.Bad as error:
-            raise Mismatch(str(error)) from error
+        seen, found = read_stream(client, server, marks, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("smtp", "pop3", "imap", "ftp") and server:
+        kind = truth["protocol"]
+        seen, found = FlowLines.check_lines(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") == "ftp-data":
+        kind = "ftp-data"
+        seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
     elif kinds == {"http"}:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
@@ -620,7 +630,7 @@ def damage(capture, truth, folder):
         elif number % 4 == 1:
             row["behaviours"].append(
                 {"http": "range.multiple", "dns": "class.CH", "tls": "extension.heartbeat",
-                 "ssh": "auth.gssapi"}[row["transactions"][0]["kind"]])
+                 "ssh": "auth.gssapi"}.get(row["transactions"][0]["kind"], "auth.GSSAPI"))
             if len(set(row["behaviours"])) != len(row["behaviours"]):
                 row["behaviours"].append("nothing")
         else:
@@ -629,7 +639,7 @@ def damage(capture, truth, folder):
         bad_truth.write_text("".join(json.dumps(row) + "\n" for row in copies))
         try:
             verify(bad_capture, bad_truth)
-        except (Mismatch, KeyError, ValueError, struct.error):
+        except (Mismatch, LookupError, ValueError, AttributeError, struct.error):
             continue
         raise Mismatch(f"damage {number} was not noticed")
     return "All 24 damaged copies were rejected"
@@ -640,10 +650,10 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "1000"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "2000"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
-            "small": ["--profile", root / "flows-coverage.json", "--count", "100", "--seed", "3"],
+            "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],
         }
         for run, options in runs.items():
             pairs = []

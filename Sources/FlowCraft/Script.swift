@@ -153,6 +153,37 @@ struct ReadyFlow {
   /// Position of the generated client, whose ports are managed.
   var clientIndex: Int?
 
+  /// The connections that this one causes, in the order of their start.
+  func followUps(_ links: [ConversationBuilder.FollowUp], port: UInt16) -> [ReadyFlow] {
+    guard !links.isEmpty else { return [] }
+    var arrivals = Array(repeating: start, count: conversation.messages.count)
+    var packets = FlowPackets(
+      conversation, start: start, roundTrip: roundTrip, segmentSize: client.isIPv6 ? 1440 : 1460,
+      clientSequence: 0, serverSequence: 0)
+    while let step = packets.next() {
+      if step.message >= 0 { arrivals[step.message] = step.time }
+    }
+    return links.map { link in
+      // The other side needs a moment to react.
+      let delay = arrivals[link.message] - start + 200
+      var flow = self
+      flow.start = start + delay
+      flow.edited = false
+      flow.edits = []
+      flow.conversation = link.conversation
+      flow.clientSequence &+= UInt32(truncatingIfNeeded: delay)
+      flow.serverSequence &+= UInt32(truncatingIfNeeded: delay)
+      if let source = link.fromServerPort {
+        (flow.client, flow.server) = (server, client)
+        flow.clientPort = source
+        flow.clientIndex = nil
+      } else if !link.ownPort {
+        flow.conversation.serverPort = port
+      }
+      return flow
+    }.sorted { $0.start < $1.start }
+  }
+
   /// Packets and the changes that they refer to.
   func packets() throws -> (FlowPackets, [FrameChange]) {
     let segment = client.isIPv6 ? 1440 : 1460
@@ -276,7 +307,7 @@ extension FlowScript {
       for copy in 0..<repetition.count {
         var rng = FixtureRandom(seed: seed)
         rng = FixtureRandom(seed: rng.next() ^ (UInt64(number) << 32 | UInt64(copy)) &* 0xa24b_aed4_963e_e407)
-        let conversation = try item.conversation(&rng, client: client, server: server)
+        let (conversation, links) = try item.conversation(&rng, client: client, server: server)
         guard let clientPort = UInt16(exactly: Int(item.clientPort) + copy * clientStep),
           let serverPort = UInt16(exactly: Int(conversation.serverPort) + copy * serverStep)
         else { throw failure("runs out of ports") }
@@ -288,6 +319,17 @@ extension FlowScript {
           clientSequence: 1000, serverSequence: 5000, edits: item.edits ?? [])
         ready.conversation.serverPort = serverPort
         result.append(ready)
+        for (offset, var next) in ready.followUps(links, port: serverPort).enumerated() {
+          if next.client == client {
+            // Script ports are fixed, so further connections count up from the first.
+            guard let port = UInt16(exactly: Int(clientPort) + offset + 1) else {
+              throw failure("runs out of ports")
+            }
+            next.clientPort = port
+          }
+          next.name += " (\(next.conversation.protocol ?? "linked"))"
+          result.append(next)
+        }
       }
     }
     return result.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
@@ -322,14 +364,16 @@ extension FlowScript {
 extension FlowScript.Connection {
   func conversation(
     _ rng: inout FixtureRandom, client: HostAddress, server: HostAddress
-  ) throws -> Conversation {
+  ) throws -> (Conversation, [ConversationBuilder.FollowUp]) {
     func failure(_ reason: String) -> FlowError { FlowError("\(name): \(reason)") }
     var result: Conversation
+    var links = [ConversationBuilder.FollowUp]()
     if let named = `protocol` {
       guard messages == nil else { throw failure("Use either messages or protocol cases") }
       let model = try ProtocolCatalog.model(named)
       var builder = ConversationBuilder(
-        model, rng: rng, client: client.text, server: server.text, shape: .fixed)
+        model, rng: rng, client: client.text, server: server.text, shape: .fixed,
+        roundTrip: roundTripMicroseconds ?? 500)
       for name in cases ?? [] {
         guard let index = model.cases.firstIndex(where: { $0.name == name }) else {
           throw failure("\(named) has no case \(name)")
@@ -338,9 +382,7 @@ extension FlowScript.Connection {
         try builder.add(index)
       }
       rng = builder.rng
-      guard builder.followUps.isEmpty else {
-        throw failure("A case with a second connection needs a profile")
-      }
+      links = builder.followUps
       result = builder.conversation
       if let serverPort { result.serverPort = serverPort }
     } else {
@@ -363,6 +405,6 @@ extension FlowScript.Connection {
     } else if result.messages.contains(where: { $0.content.count == 0 }) {
       throw failure("A TCP message cannot be empty")
     }
-    return result
+    return (result, links)
   }
 }
