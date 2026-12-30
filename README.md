@@ -14,6 +14,8 @@ Start with the [enterprise workload and offline packet tools](ScapyParity.md) fo
 
 Use the [portable header catalog](ScapyParity.md#portable-header-catalog) to decode and encode fixed and variable fields, calibrated readings, UUIDs, nested and recursive records, counted lists and DCE/RPC NDR structures in Swift. [Edit a UDP fixture](ScapyParity.md#edit-an-application-datagram) in PacketLab and verify the rebuilt packet.
 
+Decode TACACS+, protected LDAP, DFS referrals and TLS 1.3 streams with the [layouts written from specifications](ScapyParity.md#layouts-written-from-specifications).
+
 Run the [compatibility verification suite](ScapyParity.md#verified-benchmark-coverage) to check the built binaries against Scapy and generate a JSON report.
 
 See [benchmark results and verification](BENCHMARKS.md) for measured throughput at 4,096 and 16,000 sessions and instructions to reproduce the runs.

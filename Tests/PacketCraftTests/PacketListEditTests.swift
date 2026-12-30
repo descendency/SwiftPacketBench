@@ -121,7 +121,7 @@ func applicationReassembly(_ service: EnterpriseStream) async throws {
   for group in packets.containing(.tcp).sessions {
     let index = try #require(group.packets.entries.first?.index)
     let messages = try packets.messages(at: index, as: format)
-    let count = service.flights(session: 0).count + (service == .http2 ? 1 : 0)
+    let count = try service.flights(session: 0).count + (service == .http2 ? 1 : 0)
     #expect(messages.count == count)
     #expect(messages.contains(where: { $0.reverse }))
     #expect(messages.contains(where: { !$0.reverse }))

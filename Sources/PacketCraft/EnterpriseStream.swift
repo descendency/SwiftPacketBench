@@ -4,6 +4,10 @@ import Foundation
 /// established application sessions, without login material.
 public enum EnterpriseStream: String, CaseIterable, Sendable {
   case smtp, imap, pop3, ftp, ldap, smb, redis, mysql, postgres, http2, modbus, bgp
+  case tacacs, ldapSASL, dfs
+
+  /// The shared secret of the generated TACACS+ packets. It protects nothing.
+  public static let tacacsSecret = Data("swiftpacketbench".utf8)
 
   public var port: UInt16 {
     switch self {
@@ -19,10 +23,13 @@ public enum EnterpriseStream: String, CaseIterable, Sendable {
     case .http2: 8080
     case .modbus: 502
     case .bgp: 179
+    case .tacacs: 49
+    case .ldapSASL: 389
+    case .dfs: 445
     }
   }
 
-  public func flights(session: UInt16) -> [Handshake.Flight] {
+  public func flights(session: UInt16) throws -> [Handshake.Flight] {
     typealias Flight = Handshake.Flight
     func line(_ server: Bool, _ text: String) -> Flight {
       Flight(server, Data((text + "\r\n").utf8))
@@ -87,6 +94,45 @@ public enum EnterpriseStream: String, CaseIterable, Sendable {
     case .bgp:
       let keepalive = Data(repeating: 255, count: 16) + Data([0, 19, 4])
       return [Flight(false, keepalive), Flight(true, keepalive)]
+    case .tacacs:
+      // A network device asks whether an operator may run a command.
+      let id = 0x5b00_0000 + UInt32(session)
+      let request = TACACSPacket(
+        .authorizationRequest, sequence: 1, session: id,
+        values: ["authen_method": 6, "priv_lvl": 1, "authen_type": 1, "authen_service": 1],
+        texts: [
+          "user": Data("operator\(session % 100)".utf8), "port": Data("tty10".utf8),
+          "rem_addr": Data("192.0.2.\(session % 250 + 1)".utf8),
+        ],
+        arguments: ["service=shell", "cmd=show", "cmd-arg=version", "cmd-arg=<cr>"].map { Data($0.utf8) })
+      let reply = TACACSPacket(
+        .authorizationReply, sequence: 2, session: id, values: ["status": 1],
+        arguments: [Data("priv-lvl=15".utf8)])
+      return [
+        Flight(false, try request.encode(secret: Self.tacacsSecret)),
+        Flight(true, try reply.encode(secret: Self.tacacsSecret)),
+      ]
+    case .ldapSASL:
+      // Integrity-only Kerberos wrap tokens around a root search and its result.
+      // The checksums are filler because no session key exists.
+      let id = UInt8(session % 127 + 1)
+      let filter = Data([0x87, 11]) + Data("objectClass".utf8)
+      let search = Data([4, 0, 10, 1, 0, 10, 1, 0, 2, 1, 0, 2, 1, 0, 1, 1, 0]) + filter + Data([48, 0])
+      let query = Data([2, 1, id, 0x63, UInt8(search.count)]) + search
+      let wrap = { (data: Data, reply: Bool) in
+        // Windows rotates the checksum to the front of the body.
+        SASLBuffer(
+          .kerberos(
+            .init(
+              plaintext: data, checksum: Data(repeating: id, count: 12), sequence: UInt64(session),
+              flags: reply ? 5 : 4, rotation: reply ? 12 : 0)))
+      }
+      return [
+        Flight(false, try wrap(Data([48, UInt8(query.count)]) + query, false).encode()),
+        Flight(true, try wrap(Data([48, 12, 2, 1, id, 0x65, 7, 10, 1, 0, 4, 0, 4, 0]), true).encode()),
+      ]
+    case .dfs:
+      return [Flight(false, Self.referralRequest(session)), Flight(true, try Self.referralReply(session))]
     case .http2:
       let settings = Data([0, 0, 0, 4, 0, 0, 0, 0, 0])
       let ack = Data([0, 0, 0, 4, 1, 0, 0, 0, 0])
@@ -95,5 +141,45 @@ public enum EnterpriseStream: String, CaseIterable, Sendable {
         Flight(true, settings), Flight(true, ack), Flight(false, ack),
       ]
     }
+  }
+
+  private static func smbControl(_ session: UInt16, reply: Bool, _ body: Data) -> Data {
+    var header = Data(count: 64)
+    header.replaceSubrange(0..<6, with: [254, 83, 77, 66, 64, 0])
+    header[12] = 11
+    header[14] = 1
+    header[16] = reply ? 1 : 0
+    header.replaceSubrange(24..<26, with: le(session))
+    return Data(be(UInt32(64 + body.count))) + header + body
+  }
+
+  /// FSCTL_DFS_GET_REFERRALS for a domain namespace, asking for version 4.
+  private static func referralRequest(_ session: UInt16) -> Data {
+    let path = "\\example.test\\share\(session)".utf16.reduce(into: Data()) { $0 += le($1) }
+    let input = le(UInt16(4)) + path + Data(count: 2)
+    var body = le(UInt16(57)) + Data(count: 2) + le(DFSReferral.controlCode)
+    body += Data(repeating: 255, count: 16) + le(UInt32(120)) + le(UInt32(input.count))
+    body += Data(count: 12) + le(UInt32(8192)) + le(UInt32(1)) + Data(count: 4)
+    return smbControl(session, reply: false, body + input)
+  }
+
+  private static func referralReply(_ session: UInt16) throws -> Data {
+    let path = "\\example.test\\share\(session)"
+    var referral = DFSReferral(
+      ["files1", "files2"].enumerated().map { index, host in
+        var entry = DFSReferral.Entry(version: 4)
+        entry.flags = index == 0 ? 4 : 0
+        entry.timeToLive = 300
+        entry.path = path
+        entry.networkAddress = "\\\(host).example.test\\share\(session)"
+        return entry
+      })
+    referral.pathConsumed = UInt16(path.utf16.count * 2)
+    referral.flags = 2
+    let output = try referral.encode()
+    var body = le(UInt16(49)) + Data(count: 2) + le(DFSReferral.controlCode)
+    body += Data(repeating: 255, count: 16) + le(UInt32(112)) + Data(count: 4)
+    body += le(UInt32(112)) + le(UInt32(output.count)) + Data(count: 8)
+    return smbControl(session, reply: true, body + output)
   }
 }

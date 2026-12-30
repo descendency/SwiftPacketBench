@@ -32,7 +32,7 @@ def compare(before, after, limit):
 
 def verify(bench, engine):
     with tempfile.TemporaryDirectory() as temp:
-        for name in ("office", "sensors", "services", "workday"):
+        for name in ("office", "sensors", "directory", "services", "workday"):
             capture = Path(temp) / (name + ".pcap")
             truth = capture.with_suffix(".json")
             result = json.loads(subprocess.check_output([

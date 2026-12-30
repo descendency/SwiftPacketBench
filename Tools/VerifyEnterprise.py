@@ -37,6 +37,47 @@ def verify_stream(flow, client, server):
               and isinstance(request.protocolOp, LDAP_BindRequest)
               and isinstance(reply.protocolOp, LDAP_BindResponse)
               and reply.protocolOp.resultCode.val == 0)
+    elif service == "tacacs":
+        from scapy.contrib import tacacs
+        tacacs.SECRET = "swiftpacketbench"
+        ok = True
+        for data, kind in ((client, tacacs.TacacsAuthorizationRequest), (server, tacacs.TacacsAuthorizationReply)):
+            packet = tacacs.TacacsHeader(bytes(data))
+            ok &= isinstance(packet.payload, kind) and packet.session_id == 0x5b000000 + session
+            ok &= packet.length == len(data) - 12
+            words, layer = [], packet.payload.payload
+            while isinstance(layer, tacacs.TacacsPacketArguments):
+                words.append(layer.data)
+                layer = layer.payload
+            ok &= words == ([b"priv-lvl=15"] if data is server else
+                            [b"service=shell", b"cmd=show", b"cmd-arg=version", b"cmd-arg=<cr>"])
+    elif service == "ldapSASL":
+        from scapy.layers.kerberos import KRB_GSS_Wrap
+        from scapy.layers.ldap import LDAP, LDAP_SASL_Buffer, LDAP_SearchRequest, LDAP_SearchResponseResultDone
+        ok = True
+        for data, kind in ((client, LDAP_SearchRequest), (server, LDAP_SearchResponseResultDone)):
+            buffer = LDAP_SASL_Buffer(bytes(data))
+            wrap = buffer.Buffer.root
+            body = bytes(data[20:])
+            count = wrap.RRC % len(body)
+            message = LDAP((body[count:] + body[:count])[:-wrap.EC])
+            ok &= (buffer.BufferLength == len(data) - 4 and isinstance(wrap, KRB_GSS_Wrap)
+                   and wrap.SND_SEQ == session and int(wrap.Flags) & 1 == (data is server)
+                   and message.messageID.val == session % 127 + 1 and isinstance(message.protocolOp, kind))
+    elif service == "dfs":
+        from scapy.layers.smb2 import (SMB2_Header, SMB2_IOCTL_Request, SMB2_IOCTL_Response,
+                                       SMB2_IOCTL_RESP_GET_DFS_Referral)
+        request, reply = SMB2_Header(bytes(client[4:])), SMB2_Header(bytes(server[4:]))
+        path = f"\\example.test\\share{session}".encode("utf-16-le")
+        ok = (request.MID == reply.MID == session and request.Command == reply.Command == 11
+              and SMB2_IOCTL_Request in request and SMB2_IOCTL_Response in reply
+              and request[SMB2_IOCTL_Request].CtlCode == reply[SMB2_IOCTL_Response].CtlCode == 0x60194
+              and bytes(client[124:]) == b"\4\0" + path + b"\0\0")
+        referral = SMB2_IOCTL_RESP_GET_DFS_Referral(bytes(server[116:]))
+        names = [entry.NetworkAddress for entry in referral.ReferralBuffer]
+        names = [n.decode("utf-16-le") if isinstance(n, bytes) else n for n in names]
+        ok &= (referral.PathConsumed == len(path) and [n.rstrip("\0") for n in names]
+               == [f"\\files{i}.example.test\\share{session}" for i in (1, 2)])
     elif service == "smb":
         from scapy.layers.smb2 import SMB2_Header
         ok = True
@@ -79,7 +120,7 @@ def verify(path, manifest):
     services = {"http": 80, "tls": 443, "https12": 443, "https13": 443,
                 "ssh": 22, "sshSession": 22, "smtp": 25, "imap": 143, "pop3": 110,
                 "ftp": 21, "ldap": 389, "smb": 445, "redis": 6379, "mysql": 3306,
-                "postgres": 5432, "http2": 8080, "modbus": 502, "bgp": 179}
+                "postgres": 5432, "tacacs": 49, "ldapSASL": 389, "dfs": 445, "http2": 8080, "modbus": 502, "bgp": 179}
     applications = {"sflow": 6343, "coap": 5683, "dns": 53, "sip": 5060, "ntp": 123, "syslog": 514, "netflow5": 2055}
     sessions = set()
     for flow in manifest["flows"]:
