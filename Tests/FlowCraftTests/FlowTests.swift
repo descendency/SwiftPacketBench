@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 7150)
-  #expect(hash == 14_477_448_293_011_142_628)
+  #expect(result.packets.count == 4628)
+  #expect(hash == 14_252_391_873_194_155_862)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -121,7 +121,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 1000)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 1400)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -148,6 +148,21 @@ private func script(
     missing["ftp"].map { Set($0) } == [
       "code.110", "code.551", "type.ebcdic", "structure.record", "mode.block", "mode.compressed",
       "command.CCC", "code.232", "session.implicit-tls",
+    ])
+  let kerberos = ["option.validate", "padata.fx-error", "padata.spake"]
+  #expect(missing["kerberos"] == kerberos)
+  #expect(missing["kerberos-udp"] == kerberos)
+  #expect(missing["tacacs"] == ["authentication.sendauth", "session.tls"])
+  #expect(
+    missing["ldap"] == [
+      "operation.transaction", "filter.absolute-true", "session.implicit-tls", "extended.cancel",
+      "extended.refresh", "control.virtual-list-view", "control.persistent-search",
+      "control.password-policy", "cldap.ping",
+    ])
+  #expect(
+    missing["smb"] == [
+      "context.rdma", "context.transport", "session.bound", "encryption.share", "compression.lznt1",
+      "compression.lz77", "share.printer", "ioctl.trim", "lease.break", "info.streams", "info.quota",
     ])
   #expect(
     missing["http"] == [

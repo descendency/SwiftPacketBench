@@ -14,18 +14,9 @@ struct Certificate {
   var years = 23...33
   var authority = false
 
-  private static func tlv(_ tag: UInt8, _ body: [UInt8]) -> [UInt8] {
-    switch body.count {
-    case ..<128: [tag, UInt8(body.count)] + body
-    case ..<256: [tag, 0x81, UInt8(body.count)] + body
-    default: [tag, 0x82] + be(UInt16(body.count)) + body
-    }
-  }
-  private static func sequence(_ parts: [UInt8]...) -> [UInt8] { tlv(0x30, parts.flatMap { $0 }) }
-  private static func integer(_ bytes: [UInt8]) -> [UInt8] {
-    let bytes = Array(bytes.drop { $0 == 0 })
-    return tlv(2, (bytes.first ?? 0x80) & 0x80 != 0 ? [0] + bytes : bytes)
-  }
+  private static func tlv(_ tag: UInt8, _ body: [UInt8]) -> [UInt8] { DER.tlv(tag, body) }
+  private static func sequence(_ parts: [UInt8]...) -> [UInt8] { DER.tlv(0x30, parts.flatMap { $0 }) }
+  private static func integer(_ bytes: [UInt8]) -> [UInt8] { DER.integer(bytes) }
   private static func bits(_ bytes: [UInt8]) -> [UInt8] { tlv(3, [0] + bytes) }
   private static func object(_ bytes: [UInt8]) -> [UInt8] { tlv(6, bytes) }
   private static func common(_ name: String) -> [UInt8] {

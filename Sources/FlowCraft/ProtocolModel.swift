@@ -158,7 +158,8 @@ public struct ConversationBuilder {
 public enum ProtocolCatalog {
   public static let models: [any ProtocolModel] =
     [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), TLSModel(), SSHModel(),
-      SMTPModel(), IMAPModel(), POP3Model(), FTPModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
+      SMTPModel(), IMAPModel(), POP3Model(), FTPModel(), SMBModel(), LDAPModel(),
+      KerberosModel(), KerberosModel(transport: .udp), TACACSModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
     + SampleModel.all
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })
