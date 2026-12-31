@@ -33,6 +33,9 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `kerberos` | 57 | 54 (94.7%) | Ticket validation, FAST errors, SPAKE |
 | `kerberos-udp` | 56 | 53 (94.6%) | The same as `kerberos` |
 | `tacacs` | 37 | 35 (94.6%) | `SENDAUTH`, TACACS+ over TLS |
+| `http2` | 104 | 102 (98.1%) | `TRACE`, the upgrade from HTTP/1.1 |
+| `h2` | 103 | 102 (99.0%) | `TRACE` |
+| `quic` | 203 | 194 (95.6%) | `TRACE`, ECN counts, retransmission after loss, address changes, four close codes |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
 
@@ -44,13 +47,15 @@ FTP opens a second connection for each transfer, from the client in passive mode
 
 SMB covers dialects 2.0.2 through 3.1.1, all 19 commands, NTLM, Kerberos, guest and anonymous logins, signing, encryption, linked calls, waiting calls and 29 status codes. LDAP covers simple and SASL logins, STARTTLS, searches, updates, 17 controls and 39 result codes. Kerberos covers logins, service tickets, referrals, delegation and refusals. A Kerberos answer that does not fit a datagram makes the client ask again over TCP.
 
-The other 11 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
+`http2` is clear text with prior knowledge, and `h2` runs inside TLS. `quic` carries HTTP/3, and DNS in one case. All three cover pages, APIs, gRPC, tunnels, WebSocket, server push, header compression with dynamic tables, flow control and the errors of each specification with the mistake that causes them. QUIC adds versions 1 and 2, resumption, early data, Retry, version negotiation, key updates, new connection IDs, datagrams and stateless resets. A QUIC receiver acknowledges in growing steps, which is rarer than real clients do.
+
+The other 10 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
 
 DNSSEC and TLSA records have valid layouts, but their keys and signatures prove nothing. Compressed HTTP bodies use stored blocks, which every decoder accepts but which do not shrink the content.
 
 ### Encrypted connections
 
-TLS and SSH connections use real key schedules and record encryption with AES-GCM, and TLS also with ChaCha20-Poly1305. A decryptor that has the secrets can open them. Three parts are not real:
+TLS, SSH and QUIC connections use real key schedules and encryption with AES-GCM, and TLS and QUIC also with ChaCha20-Poly1305. A decryptor that has the secrets can open them. Three parts are not real:
 
 - Signatures and shared secrets are random bytes with a valid layout. A client that verifies signatures would reject these connections.
 - CBC, 3DES, RC4 and CCM suites in TLS, and every SSH cipher except AES-GCM, carry random bytes of the exact length. The behaviour list claims nothing that would be hidden inside them.
@@ -58,10 +63,10 @@ TLS and SSH connections use real key schedules and record encryption with AES-GC
 
 SMB logins compute real NTLM proofs and session keys. Signatures use HMAC-SHA256, AES-CMAC or AES-GMAC, and encrypted sessions use AES-CCM or AES-GCM. TACACS+ bodies are hidden with the shared secret. Kerberos tickets and sealed LDAP sessions carry random bytes, since only the key holders could read them.
 
-The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS and SSH. SMB adds `SMB_SESSION` with the session ID and key, and `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`. Collect the TLS secrets into one file with
+The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key, and `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`. Collect the TLS secrets into one file with
 
 ```sh
-jq -r 'select(.protocol == "tls") | .keyLog[]?' flows.jsonl > keys.txt
+jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > keys.txt
 ```
 
 ## Profiles
@@ -106,11 +111,11 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 ```
 
@@ -135,6 +140,9 @@ SwiftFlow 0.13.0 has these known gaps. `flow-check` counts them under `gaps` and
 - It reports no Kerberos over TCP. A safety check takes the length before each message for a part of it. Its Kerberos tracker for UDP is not connected to the engine.
 - It reports an SMB break that the server starts as an unmatched reply.
 - It has no analyzer for TACACS+.
+- It reports a QUIC handshake that the server refuses as successful.
+- It reports no cipher and no JA3S for QUIC after a HelloRetryRequest, because it reads that message as the answer.
+- It never looks for HTTP/2 on the ports of its HTTP analyzer, such as 8080. The `http2` model uses port 50051 for this reason.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
 
@@ -150,9 +158,10 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 
 | Difference | Cause |
 | --- | --- |
-| An HTTP/2 connection adds a `PRI *` request to `http.log` | SwiftPacket 0.7.0 reads the HTTP/2 preface as HTTP/1.1 |
 | Mail, FTP and LDAP sessions with STARTTLS have no `ssl.log` record | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB or Kerberos either |
 | `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
+
+SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PRI *` when the connection uses an HTTP port such as 8080. The example profiles do not show this, since `http2` uses port 50051.
 
 ## Limits
 
@@ -168,7 +177,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 | 23 | TLS and SSH in depth | Done |
 | 24 | Mail and file transfer: SMTP, IMAP, POP3, FTP | Done |
 | 25 | Windows and directory: SMB, LDAP, Kerberos, TACACS+ | Done |
-| 26 | HTTP/2, QUIC and HTTP/3 | Planned |
+| 26 | HTTP/2, QUIC and HTTP/3 | Done |
 | 27 | Databases: Redis, MySQL, PostgreSQL | Planned |
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Planned |
 | 29 | TCP loss, retransmission and congestion | Planned |

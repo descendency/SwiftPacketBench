@@ -78,6 +78,8 @@ func run(_ arguments: [String]) async throws -> [Report] {
   else { throw Failure(usage) }
 
   var registry = AnalyzerRegistry()
+  // Both match the HTTP/2 preface, so the more exact one comes first.
+  registry.register(HTTP2ConnectionAnalyzer.self)
   registry.register(HTTPConnectionAnalyzer.self)
   registry.register(TLSConnectionAnalyzer.self)
   registry.register(SSHConnectionAnalyzer.self)

@@ -1,7 +1,8 @@
-/// AES-128 for the modes that CryptoKit does not have. It is for generated data and
+/// AES for the modes that CryptoKit does not have. It is for generated data and
 /// not for secrets, since its table lookups take different times.
 struct BlockCipher {
   private var keys = [UInt8]()
+  private let rounds: Int
 
   private static let table: [UInt8] = {
     func rotated(_ value: UInt8, _ count: UInt8) -> UInt8 { value << count | value >> (8 - count) }
@@ -21,27 +22,30 @@ struct BlockCipher {
   private static func double(_ value: UInt8) -> UInt8 { value << 1 ^ (value & 0x80 != 0 ? 0x1b : 0) }
 
   init(_ key: [UInt8]) {
-    precondition(key.count == 16)
+    let size = key.count / 4
+    precondition(size == 4 || size == 8)
     keys = key
+    rounds = size + 6
     var constant: UInt8 = 1
-    for index in 4..<44 {
+    for index in size..<4 * (rounds + 1) {
       var word = Array(keys[(index * 4 - 4)...])
-      if index % 4 == 0 {
+      if size == 8 && index % 8 == 4 { word = word.map { Self.table[Int($0)] } }
+      if index % size == 0 {
         word = [word[1], word[2], word[3], word[0]].map { Self.table[Int($0)] }
         word[0] ^= constant
         constant = Self.double(constant)
       }
-      for place in 0..<4 { keys.append(keys[index * 4 - 16 + place] ^ word[place]) }
+      for place in 0..<4 { keys.append(keys[(index - size) * 4 + place] ^ word[place]) }
     }
   }
 
   func encrypt(_ block: inout [UInt8]) {
     var next = block
     for place in 0..<16 { block[place] ^= keys[place] }
-    for round in 1...10 {
+    for round in 1...rounds {
       // The rows move while the bytes are replaced.
       for place in 0..<16 { next[place] = Self.table[Int(block[(place + place % 4 * 4) % 16])] }
-      if round < 10 {
+      if round < rounds {
         for column in stride(from: 0, to: 16, by: 4) {
           let (a, b, c, d) = (next[column], next[column + 1], next[column + 2], next[column + 3])
           let all = a ^ b ^ c ^ d
@@ -108,4 +112,33 @@ struct BlockCipher {
     }
     return (zip(state, first).map { $0 ^ $1 }, result)
   }
+}
+
+/// The start of a ChaCha20 key stream (RFC 8439 section 2.3), as QUIC uses it for headers.
+func chachaMask(_ key: [UInt8], sample: [UInt8]) -> [UInt8] {
+  func words(_ bytes: [UInt8]) -> [UInt32] {
+    stride(from: 0, to: bytes.count, by: 4).map { place in
+      (0..<4).reduce(0) { $0 | UInt32(bytes[place + $1]) << (8 * $1) }
+    }
+  }
+  let start = words(Array("expand 32-byte k".utf8)) + words(key) + words(sample)
+  var state = start
+  func turn(_ value: UInt32, _ count: UInt32) -> UInt32 { value << count | value >> (32 - count) }
+  func quarter(_ a: Int, _ b: Int, _ c: Int, _ d: Int) {
+    state[a] &+= state[b]
+    state[d] = turn(state[d] ^ state[a], 16)
+    state[c] &+= state[d]
+    state[b] = turn(state[b] ^ state[c], 12)
+    state[a] &+= state[b]
+    state[d] = turn(state[d] ^ state[a], 8)
+    state[c] &+= state[d]
+    state[b] = turn(state[b] ^ state[c], 7)
+  }
+  for _ in 0..<10 {
+    for column in 0..<4 { quarter(column, column + 4, column + 8, column + 12) }
+    for column in 0..<4 {
+      quarter(column, (column + 1) % 4 + 4, (column + 2) % 4 + 8, (column + 3) % 4 + 12)
+    }
+  }
+  return zip(state, start).prefix(2).flatMap { le($0 &+ $1) }
 }

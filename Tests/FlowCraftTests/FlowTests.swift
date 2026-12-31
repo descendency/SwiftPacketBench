@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 4628)
-  #expect(hash == 14_252_391_873_194_155_862)
+  #expect(result.packets.count == 4989)
+  #expect(hash == 14_505_263_180_195_795_228)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -121,7 +121,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 1400)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 2600)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -152,6 +152,14 @@ private func script(
   let kerberos = ["option.validate", "padata.fx-error", "padata.spake"]
   #expect(missing["kerberos"] == kerberos)
   #expect(missing["kerberos-udp"] == kerberos)
+  #expect(missing["http2"] == ["method.TRACE", "start.upgrade"])
+  #expect(missing["h2"] == ["method.TRACE"])
+  #expect(
+    missing["quic"] == [
+      "frame.ACK_ECN", "close.CRYPTO_BUFFER_EXCEEDED", "close.KEY_UPDATE_ERROR",
+      "close.AEAD_LIMIT_REACHED", "close.NO_VIABLE_PATH", "loss.retransmission", "path.migration",
+      "path.preferred-address", "method.TRACE",
+    ])
   #expect(missing["tacacs"] == ["authentication.sendauth", "session.tls"])
   #expect(
     missing["ldap"] == [

@@ -447,12 +447,97 @@
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "exchanges": [1, 20],
+          "up": [20, 4000],
+          "down": [50, 20000],
+          "thinkMicroseconds": [1000, 200000]
         }
       ]
+    },
+    {
+      "name": "quic",
+      "protocol": "quic",
+      "servers": 40,
+      "weight": 250,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true
+    },
+    {
+      "name": "h2",
+      "protocol": "h2",
+      "servers": 40,
+      "weight": 250,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true,
+      "endings": {
+        "closed": 900,
+        "closedByServer": 60,
+        "reset": 15,
+        "resetByServer": 10,
+        "refused": 8,
+        "unanswered": 5,
+        "abandoned": 2
+      }
     },
     {
       "name": "modbus",
