@@ -243,7 +243,7 @@ struct DecodeCoverage {
     }
   }
 
-  static let measured = [devices, infrastructure, databases, services, directories].reduce(into: [:]) { $0.merge($1) { $1 } }
+  static let measured = [devices, infrastructure, databases, services, directories, security, web].reduce(into: [:]) { $0.merge($1) { $1 } }
 
   /// Everything that `next` finds in a stream, up to what it cannot read.
   static func layers(_ stream: Data, _ next: (Data) -> (any Layer, Int)?) -> [any Layer] {

@@ -53,13 +53,8 @@ enum DecodeRatings {
         "auth coding cookies events form range"),
     ],
     "http2": [
-      (.typed,
-        "cookie hpack method status start flag frame.DATA frame.HEADERS frame.CONTINUATION "
-        + "frame.PUSH_PROMISE stream"),
-      (.raw,
-        "frame stream.cancelled stream.refused stream.push-refused"),
       (.notDecoding,
-        "connection.dropped flow stream.early-answer"),
+        "connection.dropped"),
     ],
     "imap": [
       (.typed,
@@ -94,15 +89,8 @@ enum DecodeRatings {
         "mailbox message quit session"),
     ],
     "quic": [
-      (.typed,
-        "application group handshake version packet.0-rtt packet.handshake packet.initial "
-        + "packet.retry packet.version-negotiation parameter frame.CRYPTO"),
-      (.raw,
-        "handshake.resumed early-data parameter.grease_quic_bit parameter.max_datagram_frame_size "
-        + "parameter.preferred_address parameter.reserved parameter.stateless_reset_token "
-        + "parameter.version_information"),
       (.notDecoding,
-        "handshake.unanswered loss close.idle stream.early-answer"),
+        "handshake.unanswered loss close.idle"),
     ],
     "redis": [
       (.typed,
@@ -131,14 +119,6 @@ enum DecodeRatings {
       (.notDecoding,
         "session"),
     ],
-    "ssh": [
-      (.typed,
-        "version kex hostkey cipher"),
-      (.raw,
-        "transport.debug transport.ignore transport.ext-info"),
-      (.missing,
-        "kex.rekey kex.guess.right kex.guess.wrong"),
-    ],
     "syslog": [
       (.notDecoding,
         "message.fragmented"),
@@ -150,17 +130,6 @@ enum DecodeRatings {
         "connection"),
     ],
     "tls": [
-      (.typed,
-        "alert application exchange group record version certificate cipher.aes-gcm cipher.chacha20 "
-        + "extension.alpn extension.ec_point_formats extension.key_share extension.server_name "
-        + "extension.signature_algorithms extension.supported_groups extension.supported_versions "
-        + "handshake.full handshake.hello-retry"),
-      (.raw,
-        "exchange.psk exchange.psk-ecdhe early-data certificate.ocsp-stapling "
-        + "certificate.transparency cipher extension handshake.resume.psk handshake.resume.session-id "
-        + "handshake.resume.ticket handshake.early-data"),
-      (.missing,
-        "certificate.compressed"),
       (.notDecoding,
         "close handshake.false-start handshake.unanswered"),
     ],
