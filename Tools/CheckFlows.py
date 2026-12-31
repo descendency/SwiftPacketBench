@@ -6,13 +6,14 @@ Usage: CheckFlows.py flows.pcap flows.jsonl
 
 The second form generates the example flows, checks them twice for identical bytes, and then damages
 them to prove that this checker notices. Requires the Python packages h11, dnspython,
-cryptography, scapy, h2, pylsqpack, hiredis
-and PyMySQL.
+cryptography, scapy, h2, pylsqpack, hiredis,
+PyMySQL and aiocoap.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
+FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
 """
@@ -39,6 +40,7 @@ import dns.rdatatype
 import h11
 
 import FlowDatabase
+import FlowDevices
 import FlowDirectory
 import FlowLines
 import FlowQUIC
@@ -145,6 +147,7 @@ def assign(capture, truths):
         name = "tcp" if protocol == 6 else "udp"
         if ports is None:
             ports = parts[addresses]
+            fragment = 2
         elif fragment:
             parts[addresses] = ports
         for server in (False, True):
@@ -173,6 +176,10 @@ def check_totals(flow):
             "frameBytes": sum(packet.size for packet in mine),
             "payloadBytes": sum(len(packet.payload) for packet in mine),
         }
+        # The first fragment of a packet has the marker 1, and the others 2.
+        later = sum(packet.fragment == 2 for packet in mine)
+        if later:
+            found["laterFragments"] = later
         check(found == flow.truth[side], f"{side} is {found}, expected {flow.truth[side]}")
 
 
@@ -602,6 +609,10 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in ("redis", "mysql", "postgres") and (client or server):
         kind = truth["protocol"]
         seen, found = FlowDatabase.check_database(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowDevices.READERS and (
+            client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowDevices.check_device(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
@@ -671,7 +682,7 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "3000"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "4400"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
             "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],

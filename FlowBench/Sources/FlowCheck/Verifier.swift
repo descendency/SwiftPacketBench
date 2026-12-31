@@ -90,10 +90,15 @@ final class Verifier: @unchecked Sendable {
   private func compare(_ expected: ExpectedFlow, _ found: Observed) {
     // SwiftFlow finishes a flow at its close. Packets after that belong to no record.
     func matches(
-      _ totals: ExpectedFlow.Totals, _ late: ExpectedFlow.Totals, _ packets: Int, _ frames: Int,
+      _ totals: ExpectedFlow.Totals, _ late: ExpectedFlow.Totals, _ packets: Int, _ datagrams: Int?,
       _ payload: Int
     ) -> Bool {
-      totals.packets - late.packets == packets && totals.frameBytes - late.frameBytes == frames
+      // Later fragments were joined to the first. Each had an IPv4 header, and every packet has
+      // an Ethernet header, which is not a part of the datagram.
+      let joined = (totals.laterFragments ?? 0) - (late.laterFragments ?? 0)
+      let sent = totals.packets - late.packets
+      return sent - joined == packets
+        && totals.frameBytes - late.frameBytes - 14 * sent - 20 * joined == datagrams
         && totals.payloadBytes - late.payloadBytes == payload
     }
     let state: ConnState =
@@ -114,10 +119,10 @@ final class Verifier: @unchecked Sendable {
     let sameTotals =
       matches(
         expected.fromClient, expected.clientAfterClose, found.originatorPackets,
-        found.originatorIPBytes, found.originatorBytes)
+        found.originatorDatagramBytes, found.originatorBytes)
       && matches(
         expected.fromServer, expected.serverAfterClose, found.responderPackets,
-        found.responderIPBytes, found.responderBytes)
+        found.responderDatagramBytes, found.responderBytes)
     var faults = [String]()
     if !sameTotals { faults.append("totals") }
     if found.state != state { faults.append("state \(found.state.rawValue)") }
@@ -278,7 +283,9 @@ final class Verifier: @unchecked Sendable {
     if wanted.kind == "mysql", flow.behaviours.contains("session.compressed") {
       return "mysql: nothing is reported from a compressed session"
     }
-    if wanted.kind == "tacacs" { return "tacacs: SwiftFlow has no analyzer" }
+    if ["tacacs", "ntp", "syslog", "sip", "dhcp", "bgp", "modbus", "coap"].contains(wanted.kind) {
+      return "\(wanted.kind): SwiftFlow has no analyzer"
+    }
     // SwiftFlow reads the length before each TCP message as a part of it. It has a tracker for
     // datagrams, but its engine does not use it.
     if wanted.kind == "krb5" { return "krb5: nothing is reported over \(flow.transport.rawValue.uppercased())" }

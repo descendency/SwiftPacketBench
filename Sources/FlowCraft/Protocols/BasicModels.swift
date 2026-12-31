@@ -1,5 +1,4 @@
 import Foundation
-import PacketCraft
 
 /// Bytes without a known protocol, sized by the profile.
 struct OpaqueModel: ProtocolModel {
@@ -27,62 +26,4 @@ struct OpaqueModel: ProtocolModel {
       }
     }
   }
-}
-
-/// One fixed exchange from PacketCraft. These protocols have no behaviour list yet.
-struct SampleModel: ProtocolModel {
-  let name: String
-  let port: UInt16
-  let transport: Conversation.Transport
-  let messages: @Sendable (UInt32) throws -> [(Bool, Data)]
-
-  let behaviours: [Behaviour] = []
-  var cases: [ProtocolCase] { [ProtocolCase("sample", 1, ends: transport == .tcp)] }
-
-  func build(_ index: Int, _ out: inout ConversationBuilder) throws {
-    for (fromServer, bytes) in try messages(UInt32(out.number(1..<1 << 31))) {
-      if fromServer { out.server(Content(bytes)) } else { out.client(Content(bytes)) }
-    }
-  }
-
-  static let all: [SampleModel] = streams + datagrams
-
-  /// Protocols with a model of their own.
-  private static let modelled: Set<EnterpriseStream> = [
-    .smtp, .imap, .pop3, .ftp, .smb, .ldap, .ldapSASL, .dfs, .tacacs, .http2, .redis, .mysql, .postgres,
-  ]
-
-  private static let streams = EnterpriseStream.allCases.filter { !modelled.contains($0) }.map { stream in
-    SampleModel(
-      name: stream.rawValue, port: stream.port, transport: .tcp
-    ) { session in
-      try stream.flights(session: UInt16(session & 0x7fff)).map { ($0.server, $0.bytes) }
-    }
-  }
-
-  private static let datagrams = [
-    SampleModel(name: "ntp", port: 123, transport: .udp) { session in
-      let time = UInt64(session) << 32
-      func bytes(_ value: UInt64) -> [UInt8] { (0..<8).map { UInt8(truncatingIfNeeded: value >> (56 - 8 * $0)) } }
-      // A stratum 1 server that answers after 4 ms.
-      let reply =
-        [0x24, 1, 6, 0xec] + Array(repeating: UInt8(0), count: 8) + Array("GPS\0".utf8) + bytes(time)
-        + bytes(time) + bytes(time + 0x0100_0000) + bytes(time + 0x0110_0000)
-      return [(false, try Datagram.ntp(transmitTimestamp: time).bytes()), (true, Data(reply))]
-    },
-    SampleModel(name: "syslog", port: 514, transport: .udp) { session in
-      [(false, try Datagram.syslog(priority: 134, message: "event \(session)").bytes())]
-    },
-    SampleModel(name: "sip", port: 5060, transport: .udp) { session in
-      let request = try Datagram.sipOptions(id: session).bytes()
-      // The answer repeats the fields that identify the transaction (RFC 3261 section 8.2.6).
-      let kept = String(decoding: request, as: UTF8.self).components(separatedBy: "\r\n").filter { line in
-        ["Via:", "From:", "Call-ID:", "CSeq:"].contains { line.hasPrefix($0) }
-      }
-      let reply =
-        ["SIP/2.0 200 OK"] + kept
-        + ["To: <sip:service@example.test>;tag=server", "Allow: INVITE, ACK, BYE, OPTIONS", "Content-Length: 0", "", ""]
-      return [(false, request), (true, Data(reply.joined(separator: "\r\n").utf8))]
-    },
-  ]
 }

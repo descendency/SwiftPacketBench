@@ -140,7 +140,12 @@ public struct FlowStream: Sendable {
   private mutating func open(_ ready: ReadyFlow) throws {
     var ready = ready
     if let client = ready.clientIndex {
-      ready.clientPort = try ports.take(client: client, at: ready.start)
+      if let port = ready.conversation.clientPort {
+        try ports.take(port, client: client, at: ready.start)
+        ready.clientPort = port
+      } else {
+        ready.clientPort = try ports.take(client: client, at: ready.start)
+      }
     }
     let id = nextID
     nextID += 1
@@ -248,6 +253,8 @@ struct PortPool {
     var head = 0
   }
   private var clients: [Client]
+  /// When each fixed port becomes free again.
+  private var fixed: [UInt64: UInt64] = [:]
   static let restMicroseconds: UInt64 = 120_000_000
 
   init(clients: Int) { self.clients = Array(repeating: Client(), count: clients) }
@@ -277,7 +284,23 @@ struct PortPool {
     return UInt16(client.fresh)
   }
 
+  private static func key(_ port: UInt16, _ client: Int) -> UInt64 { UInt64(client) << 16 | UInt64(port) }
+
+  /// Takes a port that the protocol fixes.
+  mutating func take(_ port: UInt16, client index: Int, at time: UInt64) throws {
+    let key = Self.key(port, index)
+    guard fixed[key, default: 0] <= time else {
+      throw FlowError(
+        "A client needs port \(port) again too soon. Add clients or increase meanGapMicroseconds")
+    }
+    fixed[key] = .max
+  }
+
   mutating func release(_ port: UInt16, client index: Int, at time: UInt64) {
+    if fixed[Self.key(port, index)] == .max {
+      fixed[Self.key(port, index)] = time + Self.restMicroseconds
+      return
+    }
     clients[index].rested.append((port, time))
   }
 }

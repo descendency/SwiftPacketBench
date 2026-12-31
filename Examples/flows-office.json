@@ -583,10 +583,16 @@
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 20, 100, 300]
+          },
           "up": [10, 100],
           "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 100000, 1000000, 2000000]
+          }
         }
       ]
     },
@@ -594,14 +600,20 @@
       "name": "bgp",
       "protocol": "bgp",
       "servers": 4,
-      "weight": 20,
+      "weight": 10,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 100]
+          },
           "up": [10, 100],
           "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
         }
       ]
     },
@@ -712,10 +724,16 @@
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 1, 2]
+          },
           "up": [10, 100],
           "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
         }
       ]
     },
@@ -727,10 +745,16 @@
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 10, 60]
+          },
           "up": [10, 100],
           "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
         }
       ]
     },
@@ -738,14 +762,104 @@
       "name": "sip",
       "protocol": "sip",
       "servers": 4,
+      "weight": 60,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 3, 8]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "syslog-tcp",
+      "protocol": "syslog-tcp",
+      "servers": 4,
+      "weight": 60,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 40, 200]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "sip-tcp",
+      "protocol": "sip-tcp",
+      "servers": 4,
       "weight": 20,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 3, 8]
+          },
           "up": [10, 100],
           "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "dhcp",
+      "protocol": "dhcp",
+      "servers": 2,
+      "weight": 100,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 20]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "coap",
+      "protocol": "coap",
+      "servers": 40,
+      "weight": 80,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 4, 12]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
         }
       ]
     }

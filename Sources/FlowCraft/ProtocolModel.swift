@@ -31,7 +31,13 @@ public protocol ProtocolModel: Sendable {
   var cases: [ProtocolCase] { get }
   /// Empty while the protocol has only a basic sample exchange.
   var behaviours: [Behaviour] { get }
+  /// The clients of a profile take turns, since each has only one of its ports, and use IPv4.
+  var hasFixedClientPort: Bool { get }
   func build(_ index: Int, _ out: inout ConversationBuilder) throws
+}
+
+extension ProtocolModel {
+  public var hasFixedClientPort: Bool { false }
 }
 
 /// Collects the exchanges of one connection.
@@ -161,8 +167,9 @@ public enum ProtocolCatalog {
       SMTPModel(), IMAPModel(), POP3Model(), FTPModel(), SMBModel(), LDAPModel(),
       KerberosModel(), KerberosModel(transport: .udp), TACACSModel(),
       HTTP2Model(), HTTP2Model(secure: true), QUICModel(),
-      RedisModel(), MySQLModel(), PostgresModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
-    + SampleModel.all
+      RedisModel(), MySQLModel(), PostgresModel(),
+      NTPModel(), SyslogModel(), SyslogModel(transport: .tcp), SIPModel(), SIPModel(transport: .tcp), DHCPModel(),
+      BGPModel(), ModbusModel(), CoAPModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })
 

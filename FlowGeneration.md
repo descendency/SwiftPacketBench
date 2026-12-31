@@ -39,6 +39,15 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `mysql` | 118 | 110 (93.2%) | `sha256_password`, several login factors, Zstandard, GTID dumps, `CLONE`, packets above 16 MiB, format and row events |
 | `postgres` | 146 | 142 (97.3%) | Channel binding, GSSAPI, SSPI |
 | `quic` | 203 | 194 (95.6%) | `TRACE`, ECN counts, retransmission after loss, address changes, four close codes |
+| `ntp` | 94 | 89 (94.7%) | Broadcast and interleaved modes, Autokey, the TLS connection of NTS, messages to traps |
+| `syslog` | 60 | 59 (98.3%) | Signed messages |
+| `syslog-tcp` | 63 | 61 (96.8%) | Signed messages, TLS |
+| `sip` | 200 | 197 (98.5%) | AKA logins, S/MIME, forked calls |
+| `sip-tcp` | 200 | 195 (97.5%) | The same as `sip`, and TLS and WebSocket |
+| `dhcp` | 103 | 99 (96.1%) | Broadcasts on the local link, bulk queries, `FORCERENEW`, authentication |
+| `bgp` | 131 | 124 (94.7%) | BGPsec, `ATTR_SET`, VPLS, segment routing policies, TCP MD5 and TCP-AO |
+| `modbus` | 59 | 58 (98.3%) | TLS |
+| `coap` | 93 | 87 (93.5%) | Q-Block, multicast, DTLS, OSCORE, extended tokens |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
 
@@ -54,7 +63,11 @@ SMB covers dialects 2.0.2 through 3.1.1, all 19 commands, NTLM, Kerberos, guest 
 
 Redis covers versions 2 and 3 of its protocol, 177 commands, pipelines, blocking reads, subscriptions, client tracking and 25 kinds of error. MySQL covers five ways to log in, all common commands, text and binary rows, prepared statements, cursors, file uploads, compression and a replica that reads the binary log. PostgreSQL covers MD5 and SCRAM logins, simple and extended queries, pipelines, `COPY`, notifications, cancellation, streaming replication and 27 error codes. The login proofs are real, and MySQL and PostgreSQL also run inside TLS.
 
-The other 7 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
+NTP covers versions 1 through 4, servers and peers, 19 reference clocks, kiss codes, signed messages, Network Time Security and the control messages of `ntpq` and `ntpdc`. Syslog covers both message formats, all facilities and severities, structured data and common contents such as CEF and JSON. SIP covers all 14 methods, 74 status codes, registrations, calls with their changes and transfers, presence and messages. It describes the media of a call but does not send them.
+
+DHCP covers IPv4 only. A flow has two fixed hosts, so the model shows what a server sees: all messages through a relay agent on port 67, and direct ones from port 68 when a client renews or releases its address. BGP covers 11 address families, 22 path attributes, 12 capabilities and 35 error codes. Errors in messages follow from a visible mistake. Modbus covers all 19 public functions, diagnostics and exceptions. CoAP covers seven methods, 27 response codes, observation, separate answers, blocks, proxies and retransmission.
+
+Two models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. List every model and its cases with `"$bench" flows --protocols`.
 
 DNSSEC and TLSA records have valid layouts, but their keys and signatures prove nothing. Compressed HTTP bodies use stored blocks, which every decoder accepts but which do not shrink the content.
 
@@ -68,7 +81,7 @@ TLS, SSH and QUIC connections use real key schedules and encryption with AES-GCM
 
 SMB logins compute real NTLM proofs and session keys. Signatures use HMAC-SHA256, AES-CMAC or AES-GMAC, and encrypted sessions use AES-CCM or AES-GCM. TACACS+ bodies are hidden with the shared secret. Kerberos tickets and sealed LDAP sessions carry random bytes, since only the key holders could read them.
 
-The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key, and `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`. Collect the TLS secrets into one file with
+The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key, and `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`, SIP `SIP_PASSWORD`, and NTP `NTP_KEY` for signed messages and `NTS_KEYS` with the unique identifier and both keys. Collect the TLS secrets into one file with
 
 ```sh
 jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > keys.txt
@@ -90,7 +103,7 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 | `variety` | `weighted` for common cases first or `sweep` to visit every case in order |
 | `cases` | New weights for single cases. Zero removes a case |
 
-A distribution is a list of evenly spaced percentiles, or an object with `percentiles` and `values`. A released client port rests for two minutes. The command stops with an error if a client runs out of ports.
+A distribution is a list of evenly spaced percentiles, or an object with `percentiles` and `values`. A released client port rests for two minutes. The command stops with an error if a client runs out of ports. DHCP fixes the client port, so its clients take turns, and a profile needs more clients than DHCP flows in two minutes.
 
 ## Scripted connections
 
@@ -112,15 +125,15 @@ Edits do not make the other side react. A dropped segment stays lost unless you 
 
 ## Expected records
 
-Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
+Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. `laterFragments` counts packets that only continue a fragmented one, because monitors that join fragments do not count them. A message without an answer, such as a syslog line or a BGP route, is a transaction with the outcome `ok` and no response. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 ```
 
@@ -144,7 +157,7 @@ SwiftFlow 0.13.0 has these known gaps. `flow-check` counts them under `gaps` and
 - It leaves out the POP3 command `UTF8`.
 - It reports no Kerberos over TCP. A safety check takes the length before each message for a part of it. Its Kerberos tracker for UDP is not connected to the engine.
 - It reports an SMB break that the server starts as an unmatched reply.
-- It has no analyzer for TACACS+.
+- It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
 - It reports the messages that Redis sends to subscribers and to `MONITOR` as unmatched replies.
 - It reports nothing from a compressed MySQL session.
 - It reports a PostgreSQL statement that fails to parse as unanswered if another statement in the same pipeline has run before it.
@@ -166,7 +179,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 
 | Difference | Cause |
 | --- | --- |
-| Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos or the databases either |
+| Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos, the databases or the models of phase 28 either |
 | `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
 
 SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PRI *` when the connection uses an HTTP port such as 8080. The example profiles do not show this, since `http2` uses port 50051.
@@ -174,6 +187,7 @@ SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PR
 ## Limits
 
 - TCP is orderly. There is no loss, congestion control or window limit unless a script edits packets.
+- A flow has one client and one server. There is no multicast or broadcast, and IPv6 datagrams are never fragmented.
 - Flows are independent, apart from DNS over TCP after a truncated answer. A web request does not follow its DNS lookup.
 - Host roles, daily cycles and measured distributions are not modelled.
 
@@ -187,7 +201,7 @@ SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PR
 | 25 | Windows and directory: SMB, LDAP, Kerberos, TACACS+ | Done |
 | 26 | HTTP/2, QUIC and HTTP/3 | Done |
 | 27 | Databases: Redis, MySQL, PostgreSQL | Done |
-| 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Planned |
+| 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Done |
 | 29 | TCP loss, retransmission and congestion | Planned |
 | 30 | IPFIX and NetFlow records | Planned |
 | 31 | Calibration with public flow data, host roles and linked flows | Planned |
