@@ -160,7 +160,8 @@ public enum ProtocolCatalog {
     [HTTPModel(), DNSModel(), DNSModel(transport: .tcp), TLSModel(), SSHModel(),
       SMTPModel(), IMAPModel(), POP3Model(), FTPModel(), SMBModel(), LDAPModel(),
       KerberosModel(), KerberosModel(transport: .udp), TACACSModel(),
-      HTTP2Model(), HTTP2Model(secure: true), QUICModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
+      HTTP2Model(), HTTP2Model(secure: true), QUICModel(),
+      RedisModel(), MySQLModel(), PostgresModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
     + SampleModel.all
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })

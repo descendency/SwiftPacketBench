@@ -34,8 +34,6 @@ struct SampleModel: ProtocolModel {
   let name: String
   let port: UInt16
   let transport: Conversation.Transport
-  /// The analyzer that reports one transaction for each connection.
-  var analyzer: String?
   let messages: @Sendable (UInt32) throws -> [(Bool, Data)]
 
   let behaviours: [Behaviour] = []
@@ -45,20 +43,18 @@ struct SampleModel: ProtocolModel {
     for (fromServer, bytes) in try messages(UInt32(out.number(1..<1 << 31))) {
       if fromServer { out.server(Content(bytes)) } else { out.client(Content(bytes)) }
     }
-    if let analyzer { out.expect(ExpectedTransaction(analyzer, .ok)) }
   }
 
   static let all: [SampleModel] = streams + datagrams
 
   /// Protocols with a model of their own.
   private static let modelled: Set<EnterpriseStream> = [
-    .smtp, .imap, .pop3, .ftp, .smb, .ldap, .ldapSASL, .dfs, .tacacs, .http2,
+    .smtp, .imap, .pop3, .ftp, .smb, .ldap, .ldapSASL, .dfs, .tacacs, .http2, .redis, .mysql, .postgres,
   ]
 
   private static let streams = EnterpriseStream.allCases.filter { !modelled.contains($0) }.map { stream in
     SampleModel(
-      name: stream.rawValue, port: stream.port, transport: .tcp,
-      analyzer: stream == .redis ? "redis" : nil
+      name: stream.rawValue, port: stream.port, transport: .tcp
     ) { session in
       try stream.flights(session: UInt16(session & 0x7fff)).map { ($0.server, $0.bytes) }
     }

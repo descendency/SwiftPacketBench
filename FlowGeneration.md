@@ -35,6 +35,9 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `tacacs` | 37 | 35 (94.6%) | `SENDAUTH`, TACACS+ over TLS |
 | `http2` | 104 | 102 (98.1%) | `TRACE`, the upgrade from HTTP/1.1 |
 | `h2` | 103 | 102 (99.0%) | `TRACE` |
+| `redis` | 227 | 220 (96.9%) | Streamed values, replication, modules for JSON, search and time series, TLS |
+| `mysql` | 118 | 110 (93.2%) | `sha256_password`, several login factors, Zstandard, GTID dumps, `CLONE`, packets above 16 MiB, format and row events |
+| `postgres` | 146 | 142 (97.3%) | Channel binding, GSSAPI, SSPI |
 | `quic` | 203 | 194 (95.6%) | `TRACE`, ECN counts, retransmission after loss, address changes, four close codes |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
@@ -49,7 +52,9 @@ SMB covers dialects 2.0.2 through 3.1.1, all 19 commands, NTLM, Kerberos, guest 
 
 `http2` is clear text with prior knowledge, and `h2` runs inside TLS. `quic` carries HTTP/3, and DNS in one case. All three cover pages, APIs, gRPC, tunnels, WebSocket, server push, header compression with dynamic tables, flow control and the errors of each specification with the mistake that causes them. QUIC adds versions 1 and 2, resumption, early data, Retry, version negotiation, key updates, new connection IDs, datagrams and stateless resets. A QUIC receiver acknowledges in growing steps, which is rarer than real clients do.
 
-The other 10 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
+Redis covers versions 2 and 3 of its protocol, 177 commands, pipelines, blocking reads, subscriptions, client tracking and 25 kinds of error. MySQL covers five ways to log in, all common commands, text and binary rows, prepared statements, cursors, file uploads, compression and a replica that reads the binary log. PostgreSQL covers MD5 and SCRAM logins, simple and extended queries, pipelines, `COPY`, notifications, cancellation, streaming replication and 27 error codes. The login proofs are real, and MySQL and PostgreSQL also run inside TLS.
+
+The other 7 models have no behaviour list. `opaque` and `opaque-udp` send plain bytes in the sizes of the profile. The rest repeat one fixed exchange each. List every model and its cases with `"$bench" flows --protocols`.
 
 DNSSEC and TLSA records have valid layouts, but their keys and signatures prove nothing. Compressed HTTP bodies use stored blocks, which every decoder accepts but which do not shrink the content.
 
@@ -111,11 +116,11 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 ```
 
@@ -140,6 +145,9 @@ SwiftFlow 0.13.0 has these known gaps. `flow-check` counts them under `gaps` and
 - It reports no Kerberos over TCP. A safety check takes the length before each message for a part of it. Its Kerberos tracker for UDP is not connected to the engine.
 - It reports an SMB break that the server starts as an unmatched reply.
 - It has no analyzer for TACACS+.
+- It reports the messages that Redis sends to subscribers and to `MONITOR` as unmatched replies.
+- It reports nothing from a compressed MySQL session.
+- It reports a PostgreSQL statement that fails to parse as unanswered if another statement in the same pipeline has run before it.
 - It reports a QUIC handshake that the server refuses as successful.
 - It reports no cipher and no JA3S for QUIC after a HelloRetryRequest, because it reads that message as the answer.
 - It never looks for HTTP/2 on the ports of its HTTP analyzer, such as 8080. The `http2` model uses port 50051 for this reason.
@@ -158,7 +166,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 
 | Difference | Cause |
 | --- | --- |
-| Mail, FTP and LDAP sessions with STARTTLS have no `ssl.log` record | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB or Kerberos either |
+| Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos or the databases either |
 | `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
 
 SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PRI *` when the connection uses an HTTP port such as 8080. The example profiles do not show this, since `http2` uses port 50051.
@@ -178,7 +186,7 @@ SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PR
 | 24 | Mail and file transfer: SMTP, IMAP, POP3, FTP | Done |
 | 25 | Windows and directory: SMB, LDAP, Kerberos, TACACS+ | Done |
 | 26 | HTTP/2, QUIC and HTTP/3 | Done |
-| 27 | Databases: Redis, MySQL, PostgreSQL | Planned |
+| 27 | Databases: Redis, MySQL, PostgreSQL | Done |
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Planned |
 | 29 | TCP loss, retransmission and congestion | Planned |
 | 30 | IPFIX and NetFlow records | Planned |

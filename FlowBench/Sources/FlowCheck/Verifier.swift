@@ -154,7 +154,7 @@ final class Verifier: @unchecked Sendable {
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
-          if let gap = Self.unseen(item, match.expected.transport) {
+          if let gap = Self.unseen(item, match.expected) {
             gaps[gap, default: 0] += 1
             continue
           }
@@ -165,11 +165,12 @@ final class Verifier: @unchecked Sendable {
         let twin = left.remove(at: place)
         if twin.status.rawValue != item.outcome.rawValue {
           let gap =
-            item.kind == "quic"
-            ? "quic: a refused handshake is reported as ok"
-            : item.kind == "tls"
-            ? "tls: a certificate that the client rejects is reported as ok"
-            : "ftp: a transfer that fails after its first reply is reported as ok"
+            switch item.kind {
+            case "quic": "quic: a refused handshake is reported as ok"
+            case "tls": "tls: a certificate that the client rejects is reported as ok"
+            case "pgsql": "pgsql: an error in a later statement of a pipeline is reported as unanswered"
+            default: "ftp: a transfer that fails after its first reply is reported as ok"
+            }
           gaps[gap, default: 0] += 1
         }
         // It takes a HelloRetryRequest for the answer, and then finds no suite in it.
@@ -194,6 +195,11 @@ final class Verifier: @unchecked Sendable {
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       left.removeAll { extra in
+        // Messages to subscribers and reports of MONITOR answer no command.
+        if extra.type == "redis", extra.status == .unmatched {
+          gaps["redis: a message that the server sends by itself is reported as an unmatched reply", default: 0] += 1
+          return true
+        }
         guard extra.type == "smb", extra.status == .unmatched, extra.query?.contains("OPLOCK_BREAK") != false
         else { return false }
         gaps["smb: a break from the server is reported as an unmatched reply", default: 0] += 1
@@ -230,7 +236,10 @@ final class Verifier: @unchecked Sendable {
     case "mailfrom": found.bufferText(.mailFrom)
     case "rcptto": found.bufferText(.mailTo)
     case "user":
-      found.bufferText(["ldap": .ldapBindDN, "smb": .ntlmUser][found.type] ?? .ftpUser)
+      found.bufferText(
+        ["ldap": .ldapBindDN, "smb": .ntlmUser, "mysql": .dbUser, "pgsql": .dbUser][found.type] ?? .ftpUser)
+    case "database": found.bufferText(.dbName)
+    case "server_version": found.bufferText(.dbServerVersion)
     case "domain": found.bufferText(.ntlmDomain)
     case "host": found.bufferText(found.type == "smb" ? .ntlmWorkstation : .httpHost)
     case "user_agent": found.bufferText(.httpUserAgent)
@@ -265,11 +274,14 @@ final class Verifier: @unchecked Sendable {
   ]
 
   /// Transactions that SwiftFlow is known to leave out.
-  private static func unseen(_ wanted: ExpectedTransaction, _ transport: Conversation.Transport) -> String? {
+  private static func unseen(_ wanted: ExpectedTransaction, _ flow: ExpectedFlow) -> String? {
+    if wanted.kind == "mysql", flow.behaviours.contains("session.compressed") {
+      return "mysql: nothing is reported from a compressed session"
+    }
     if wanted.kind == "tacacs" { return "tacacs: SwiftFlow has no analyzer" }
     // SwiftFlow reads the length before each TCP message as a part of it. It has a tracker for
     // datagrams, but its engine does not use it.
-    if wanted.kind == "krb5" { return "krb5: nothing is reported over \(transport.rawValue.uppercased())" }
+    if wanted.kind == "krb5" { return "krb5: nothing is reported over \(flow.transport.rawValue.uppercased())" }
     // Its commands consist of letters only.
     return wanted.kind == "pop3" && wanted.request == "UTF8" ? "pop3: UTF8 is not reported" : nil
   }
@@ -286,6 +298,12 @@ final class Verifier: @unchecked Sendable {
     // It reports what the client offered, and not that the server refused it.
     if wanted.kind == "quic", found.type == "quic", found.status == .ok, found.query == wanted.request,
       wanted.outcome == .error || wanted.fields?["cipher"].map({ "\(found.response ?? ""), \($0)" }) == wanted.response
+    {
+      return true
+    }
+    // After an Execute it takes the error of the next Parse for one of the same statement.
+    if wanted.kind == "pgsql", wanted.outcome == .error, found.type == "pgsql", found.status == .unanswered,
+      found.query == wanted.request
     {
       return true
     }
