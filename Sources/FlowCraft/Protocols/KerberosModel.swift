@@ -299,6 +299,29 @@ struct KerberosModel: ProtocolModel {
     succeed(ask, answer, &out)
   }
 
+  /// A login of any user that the server refuses. A user that exists gets as far as the password.
+  static func refuse(_ user: String, exists: Bool, _ out: inout ConversationBuilder) {
+    var ask = Ask()
+    ask.client = .user(user)
+    if exists { ask.extras.append(proof(&out)) }
+    fail(ask, exists ? 24 : 6, &out)
+  }
+
+  /// A ticket with an old cipher, whose key comes from the password of an account. The ticket is for
+  /// a service, or for the login of a user who needs no proof.
+  static func weakTicket(service name: String? = nil, user: String? = nil, _ out: inout ConversationBuilder) {
+    var ask = name.map { service(.service("MSSQLSvc", "\($0).example.test:1433")) } ?? Ask()
+    if let user { ask.client = .user(user) }
+    ask.types = [23]
+    var answer = Answer()
+    answer.type = name == nil ? 18 : 23
+    if let user {
+      answer.ownType = 23
+      answer.client = .user(user)
+    }
+    succeed(ask, answer, &out)
+  }
+
   private static func service(_ name: Name = .service("cifs", "files.example.test")) -> Ask {
     var ask = Ask()
     ask.client = nil

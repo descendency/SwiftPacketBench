@@ -211,6 +211,10 @@ def main():
         "office": ["--profile", root / "flows-office.json", "--script", root / "flows-script.json"],
     }
     counts = {"browsing": 1000, "roles": 1500}
+    for run, inputs in runs.items():
+        inputs += ["--count", str(counts.get(run, options.count))]
+    # Attack patterns, without a profile.
+    runs["incidents"] = ["--incidents", root / "incidents-all.json"]
 
     def produce(item):
         run, inputs = item
@@ -218,8 +222,8 @@ def main():
         folder.mkdir()
         capture, truth = folder / "flows.pcap", folder / "flows.jsonl"
         subprocess.run(
-            [options.bench, "flows", *inputs, "--count", str(counts.get(run, options.count)),
-             "--seed", options.seed, "--truth", truth, capture], check=True, stdout=subprocess.DEVNULL)
+            [options.bench, "flows", *inputs, "--seed", options.seed, "--truth", truth, capture],
+            check=True, stdout=subprocess.DEVNULL)
         subprocess.run(
             [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json"],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

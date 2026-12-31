@@ -45,6 +45,9 @@ public struct FlowStream: Sendable {
   /// Flows whose last packet has been returned. Empty this list to keep memory bounded.
   public var finished: [ExpectedFlow] = []
   public private(set) var coverage = BehaviourCoverage()
+  /// One label for each incident. They are complete once every flow has finished.
+  public var incidents: [IncidentLabel] { labels.map(\.complete) }
+  private var labels: [IncidentLabel] = []
   public private(set) var openFlows = 0
   public private(set) var peakOpenFlows = 0
   public private(set) var packetCount = 0
@@ -52,12 +55,13 @@ public struct FlowStream: Sendable {
   /// - Parameters:
   ///   - flows: Generated flows. Follow-up connections and scripts come in addition.
   public init(
-    profile: FlowProfile? = nil, flows: Int = 0, script: FlowScript? = nil, seed: UInt64 = 1
+    profile: FlowProfile? = nil, flows: Int = 0, script: FlowScript? = nil,
+    incidents: IncidentPlan? = nil, seed: UInt64 = 1
   ) throws {
     guard flows >= 0, (profile != nil) == (flows > 0) else {
       throw FlowError("Give a profile together with a positive number of flows")
     }
-    guard profile != nil || script?.connections.isEmpty == false else {
+    guard profile != nil || script?.connections.isEmpty == false || incidents != nil else {
       throw FlowError("Nothing to generate")
     }
     plan = try profile.map { try FlowPlan($0, seed: seed) }
@@ -68,6 +72,13 @@ public struct FlowStream: Sendable {
     var checked = Set<String>()
     for flow in scripts where !flow.edits.isEmpty && checked.insert(flow.name).inserted {
       _ = try flow.packets()
+    }
+    if let incidents {
+      let (attacks, labels) = try incidents.flows(seed: seed, profile: profile)
+      self.labels = labels
+      let all = Array(scripts) + attacks
+      scripts = all.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+        .map(\.element)[...]
     }
     ports = PortPool(clients: profile?.clients ?? 0)
     advancePlan()
@@ -117,6 +128,7 @@ public struct FlowStream: Sendable {
       openFlows -= 1
       let record = flow.tally.finished(flow.packets)
       if let path = record.path { coverage.note(NetworkPath.coverageName, Set(path.behaviours)) }
+      if let incident = record.incident { labels[incident - 1].note(record) }
       finished.append(record)
       if let client = flow.clientIndex {
         ports.release(flow.tally.flow.clientPort, client: client, at: flow.tally.flow.lastMicrosecond)
@@ -166,6 +178,7 @@ public struct FlowStream: Sendable {
         protocol: conversation.protocol,
         keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog)
     (expected.visit, expected.part, expected.role) = (ready.visit, ready.part, ready.role)
+    expected.incident = ready.incident
     let tally = FlowTally(
       expected,
       path: ready.path.map {

@@ -561,6 +561,11 @@ SIZES = {  # The size field of each request and reply
 }
 DIALECTS = {0x202: "2.0.2", 0x210: "2.1", 0x300: "3.0", 0x302: "3.0.2", 0x311: "3.1.1"}
 CONTEXTS = {1: "preauth", 2: "encryption", 3: "compression", 5: "netname", 6: "transport", 7: "rdma", 8: "signing"}
+# Interfaces behind pipes: srvsvc 3.0 (MS-SRVS) and svcctl 2.0 (MS-SCMR).
+PIPES = {
+    bytes.fromhex("c84f324b7016d30112785a47bf6ee18803000000"),
+    bytes.fromhex("81bb7a364498f135ad3298f03800100302000000"),
+}
 IOCTLS = {
     0x60194: "dfs-referral", 0x11C017: "pipe-transceive", 0x140204: "validate-negotiate",
     0x1440F2: "copy-chunk", 0x140078: "resume-key", 0x1401FC: "network-interfaces",
@@ -881,7 +886,7 @@ class Share:
             need(data[:2] == b"\4\0" and wide(data[2:]).endswith("\0"), "a bad referral")
         elif kind == "pipe-transceive":
             self.pipe(data, 11)
-            need(data[32:52] == bytes.fromhex("c84f324b7016d30112785a47bf6ee18803000000"), "not srvsvc")
+            need(data[32:52] in PIPES, "neither the server service nor the service manager")
         elif kind == "validate-negotiate":
             need(data == self.offer, "another offer than in the negotiation")
         elif kind == "copy-chunk":

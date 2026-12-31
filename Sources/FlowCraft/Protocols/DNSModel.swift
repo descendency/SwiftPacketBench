@@ -319,6 +319,23 @@ struct DNSModel: ProtocolModel {
     out.cover(host.isIPv6 ? "type.AAAA" : "type.A")
   }
 
+  enum Reply {
+    case address([UInt8]), missing, texts([String])
+  }
+
+  /// One lookup of any name, for traffic that no case describes.
+  static func ask(_ name: String, type: UInt16 = 1, _ reply: Reply, _ out: inout ConversationBuilder) {
+    let query = query(name, type, &out)
+    switch reply {
+    case .address(let bytes):
+      exchange(query, answer(query, [Record(name: name, type: 1) { $0.raw(bytes) }]), &out)
+    case .missing: exchange(query, answer(query, code: 3, authorities: [soa.record(zone)]), &out)
+    case .texts(let texts):
+      exchange(
+        query, answer(query, texts.map { text in Record(name: name, type: 16) { $0.text(text) } }), &out)
+    }
+  }
+
   /// Further addresses of the same name, up to a measured size.
   private static func filler(_ record: Record, _ size: Int, _ out: inout ConversationBuilder) -> [Record] {
     let isLong = record.type == 28

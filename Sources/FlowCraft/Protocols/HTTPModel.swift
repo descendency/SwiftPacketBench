@@ -147,7 +147,9 @@ struct HTTPModel: ProtocolModel {
 
   private static func send(_ request: Request, _ out: inout ConversationBuilder) {
     var headers: [Header] = [("Host", request.method == "CONNECT" ? request.target : out.site ?? host)]
-    headers.append(("User-Agent", out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"))
+    if !request.headers.contains(where: { $0.0 == "User-Agent" }) {
+      headers.append(("User-Agent", out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"))
+    }
     headers += request.headers
     if out.fit != nil, case .none = request.body {
       // Browsers fill most of a request with cookies.
@@ -207,6 +209,16 @@ struct HTTPModel: ProtocolModel {
     send(request, &out)
     reply(status, headers, body, to: &out)
     finish(request, status, &out)
+  }
+
+  /// One request with its answer, for traffic that no case describes.
+  static func visit(
+    _ method: String, _ target: String, _ headers: [(String, String)] = [], body: Content? = nil, status: Int = 200,
+    type: String = "text/html", answer: Content, _ out: inout ConversationBuilder
+  ) {
+    exchange(
+      Request(method: method, target: target, headers: headers, body: body.map { .length($0) } ?? .none), status,
+      [("Content-Type", type)], .length(answer), &out)
   }
 
   private static func page(_ size: Int, _ out: inout ConversationBuilder) -> (String, Content) {

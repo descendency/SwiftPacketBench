@@ -137,16 +137,50 @@ struct SMBModel: ProtocolModel {
   private static let transfer: [UInt8] = [
     4, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 8, 0, 0x2b, 0x10, 0x48, 0x60, 2, 0, 0, 0,
   ]
+  /// Starts a remote procedure call with the service that a pipe leads to.
+  private static func bind(_ service: [UInt8], _ version: UInt8) -> [UInt8] {
+    rpc(
+      11,
+      le(UInt16(4280)) + le(UInt16(4280)) + le(UInt32(0)) + [1, 0, 0, 0, 0, 0, 1, 0] + service
+        + [version, 0, 0, 0] + transfer)
+  }
+  private static func bound(_ pipe: String) -> [UInt8] {
+    rpc(
+      12,
+      le(UInt16(4280)) + le(UInt16(4280)) + le(UInt32(0x1234)) + le(UInt16(13)) + Array("\\PIPE\\\(pipe)\0".utf8) + [0]
+        + [1, 0, 0, 0, 0, 0, 0, 0] + transfer)
+  }
   /// The server service, version 3.0.
-  private static let bind = rpc(
-    11,
-    le(UInt16(4280)) + le(UInt16(4280)) + le(UInt32(0)) + [1, 0, 0, 0, 0, 0, 1, 0]
-      + [0xc8, 0x4f, 0x32, 0x4b, 0x70, 0x16, 0xd3, 1, 0x12, 0x78, 0x5a, 0x47, 0xbf, 0x6e, 0xe1, 0x88, 3, 0, 0, 0]
-      + transfer)
-  private static let bound = rpc(
-    12,
-    le(UInt16(4280)) + le(UInt16(4280)) + le(UInt32(0x1234)) + le(UInt16(13)) + Array("\\PIPE\\srvsvc\0".utf8) + [0]
-      + [1, 0, 0, 0, 0, 0, 0, 0] + transfer)
+  private static let serverService: [UInt8] = [
+    0xc8, 0x4f, 0x32, 0x4b, 0x70, 0x16, 0xd3, 1, 0x12, 0x78, 0x5a, 0x47, 0xbf, 0x6e, 0xe1, 0x88,
+  ]
+  /// The service control manager, version 2.0 (MS-SCMR section 1.9).
+  private static let serviceManager: [UInt8] = [
+    0x81, 0xbb, 0x7a, 0x36, 0x44, 0x98, 0xf1, 0x35, 0xad, 0x32, 0x98, 0xf0, 0x38, 0, 0x10, 3,
+  ]
+
+  /// Copies a program to the administrative share, and opens the service manager that could start it.
+  static func deploy(_ program: Content, _ out: inout ConversationBuilder) throws {
+    var session = Session(out)
+    try session.negotiate()
+    try session.login(user: "administrator")
+    try session.connect("ADMIN$")
+    let file = session.file()
+    var open = Session.Open()
+    open.disposition = 2
+    try session.run(session.create("update.exe", open, file: file))
+    try session.run(session.write(file, at: 0, program))
+    try session.run(session.close(file))
+    try session.disconnect()
+    try session.connect("IPC$")
+    let pipe = session.file()
+    try session.run(session.create("svcctl", file: pipe))
+    try session.run(Session.control(0x0011_c017, on: pipe, bind(serviceManager, 2), bound("svcctl")))
+    try session.run(session.close(pipe))
+    try session.disconnect()
+    try session.logoff()
+    out = session.out
+  }
 
   private static let recipes: [Recipe] = [
     share("read", 200) { session in
@@ -331,7 +365,7 @@ struct SMBModel: ProtocolModel {
     share("pipe", 60, share: "IPC$") { session in
       let pipe = session.file()
       try session.run(session.create("srvsvc", file: pipe))
-      try session.run(Session.control(0x0011_c017, on: pipe, bind, bound))
+      try session.run(Session.control(0x0011_c017, on: pipe, bind(serverService, 3), bound("srvsvc")))
       session.out.cover("ioctl.pipe-transceive", "rpc.bind", "create.open")
       try session.run(session.close(pipe))
     },

@@ -6,6 +6,7 @@ public enum FlowCapture {
     public let flows, packets, frameBytes, peakOpenFlows: Int
     public let coverage: [BehaviourCoverage.Row]
     public var export: FlowExporter.Summary?
+    public var attacks, harmlessIncidents: Int?
   }
 
   /// The first timestamp of every capture, 14 November 2023 at 22:13:20 UTC.
@@ -15,12 +16,13 @@ public enum FlowCapture {
   /// An exporter sees every packet and writes its messages and records to files of its own.
   public static func write(
     _ stream: FlowStream, to capture: URL?, truth: URL?, exporter: FlowExporter? = nil,
-    export: URL? = nil, exportTruth: URL? = nil
+    export: URL? = nil, exportTruth: URL? = nil, labels: URL? = nil
   ) throws -> Summary {
     var stream = stream
     var exporter = exporter
     var messages = try export.map { try NewFile($0) }
     var records = try exportTruth.map { try NewFile($0) }
+    var incidents = try labels.map { try NewFile($0) }
     var packets = try capture.map { try NewFile($0) }
     var flows = try truth.map { try NewFile($0) }
     let encoder = JSONEncoder()
@@ -73,13 +75,21 @@ public enum FlowCapture {
     try drain()
     try exporter?.finish()
     try drainExport()
+    let found = stream.incidents
+    for label in found where incidents != nil { try incidents?.append(Array(encoder.encode(label)) + [10]) }
+    try incidents?.close()
     try messages?.close()
     try records?.close()
     try packets?.close()
     try flows?.close()
-    return Summary(
+    var summary = Summary(
       flows: flowCount, packets: stream.packetCount, frameBytes: bytes,
       peakOpenFlows: stream.peakOpenFlows, coverage: stream.coverage.rows, export: exporter?.summary)
+    if !found.isEmpty {
+      summary.attacks = found.count { $0.isAttack }
+      summary.harmlessIncidents = found.count { !$0.isAttack }
+    }
+    return summary
   }
 
   private struct NewFile {

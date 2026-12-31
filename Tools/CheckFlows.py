@@ -450,7 +450,14 @@ OPTIONS = {
 def dns_messages(flow, client, server, marks):
     """Return the time, side and bytes of every DNS message."""
     if flow.truth["transport"] == "udp":
-        return [(packet.time, packet.server, packet.payload) for packet in flow.packets]
+        joined = []
+        for packet in flow.packets:
+            # The parts of a large answer leave together.
+            if joined and packet.fragment and joined[-1][:2] == (packet.time, packet.server):
+                joined[-1] = (*joined[-1][:2], joined[-1][2] + packet.payload)
+            else:
+                joined.append((packet.time, packet.server, packet.payload))
+        return joined
     result = []
     for side, data in enumerate((client, server)):
         place = 0

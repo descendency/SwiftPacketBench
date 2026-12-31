@@ -234,6 +234,100 @@ List the packet numbers for edits with
 
 Edits do not make the other side react. A dropped segment stays lost unless you also script its retransmission. Use the `faults` of a `path` for a loss with its consequences.
 
+## Labelled incidents
+
+A plan of incidents adds attack patterns to the traffic, and harmless traffic that looks like them. Every flow of an incident has its number in the truth file, and `--labels` writes what a detector should find. The packets exist only in files, so nothing is attacked. Hostile requests are well-known test strings, and the programs contain no code.
+
+```sh
+"$bench" flows --profile Examples/flows-roles.json --count 3000 \
+  --incidents Examples/incidents-office.json --labels labels.jsonl --truth flows.jsonl flows.pcap
+"$bench" flows --incidents Examples/incidents-all.json --labels labels.jsonl flows.pcap
+```
+
+```json
+{"kind": "password.guessing", "startMicrosecond": 900000000, "count": 200, "service": "ssh", "targets": 1}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | One of the names below |
+| `startMicrosecond` | Time from the start of the capture |
+| `count` | Connections in total. They take turns over the sources and targets |
+| `everyMicroseconds`, `jitterPercent` | Time between two starts, and a random delay as a share of it |
+| `sources`, `targets` | Number of hosts. They have addresses of their own, 198.19.x.x outside and 10.3.x.x inside |
+| `client` | A client of the profile, from 0, that causes the incident among its other traffic |
+| `service` | A service of the profile whose servers are the targets, on its port |
+| `protocol` | For `password.guessing`: `ssh`, `ftp`, `smb`, `ldap`, `imap`, `pop3`, `smtp`, `redis`, `mysql`, `postgres`, `kerberos` or `http`. For `password.spraying`: `http` or `kerberos` |
+| `port`, `bytes` | Another port, and the size of an upload or program |
+
+Only `kind` is required. An incident without `client` leaves every other packet as it was, so one capture can be compared with and without attacks.
+
+| Kind | ATT&CK | Pattern |
+| --- | --- | --- |
+| `scan.syn` | T1046 | Half-open connections to many ports |
+| `scan.connect` | T1046 | Complete connections to many ports |
+| `scan.fin` | T1046 | Segments with only FIN to many ports |
+| `scan.null` | T1046 | Segments without flags to many ports |
+| `scan.xmas` | T1046 | Segments with FIN, PSH and URG to many ports |
+| `scan.udp` | T1046 | Datagrams to many ports |
+| `sweep.hosts` | T1018 | One port on many hosts |
+| `accounts.kerberos` | T1087.002 | Login names tried without a password |
+| `accounts.ldap` | T1087.002, T1069.002 | Searches for all accounts, groups and computers |
+| `shares.list` | T1135 | The server service asked on many hosts |
+| `dns.zone-transfer` | T1590.002 | A copy of a whole DNS zone |
+| `mail.addresses` | T1589.002 | A mail server asked for valid addresses |
+| `password.guessing` | T1110.001 | Many passwords for one account |
+| `password.spraying` | T1110.003 | One password for many accounts |
+| `tickets.service` | T1558.003 | Tickets with an old cipher for many services |
+| `tickets.login` | T1558.004 | Logins of many users who need no proof |
+| `beacon.http` | T1071.001 | Short requests at regular times |
+| `beacon.tls` | T1071.001, T1573.002 | Short sessions at regular times with a certificate that signs itself |
+| `beacon.dns` | T1071.004 | Text records asked at regular times |
+| `tunnel.dns` | T1071.004, T1572, T1048.003 | Data inside the names of lookups |
+| `names.generated` | T1568.002 | Lookups of random names, most of them missing |
+| `port.unusual` | T1571 | Known protocols on ports of others |
+| `port.knocking` | T1205.001 | Closed ports in a fixed order, then a connection |
+| `download.program` | T1105 | A Windows program over HTTP |
+| `mining` | T1496.001 | The Stratum protocol of mining pools |
+| `upload.http` | T1048.003 | A large upload in the clear |
+| `upload.tls` | T1048.002 | A large encrypted upload |
+| `upload.ftp` | T1048.003 | Two large files sent by FTP |
+| `upload.slices` | T1030, T1048.003 | Uploads of equal size at regular times |
+| `flood.syn` | T1499.001 | Connections that false addresses never complete |
+| `flood.udp` | T1498.001 | Large datagrams from many hosts |
+| `flood.http` | T1499.002 | Costly requests from many hosts |
+| `requests.slow` | T1499.002 | Requests that never end |
+| `amplification.dns` | T1498.002 | Large DNS answers to a false source |
+| `amplification.ntp` | T1498.002 | Lists of NTP clients sent to a false source |
+| `web.attack` | T1190 | Hostile input for web applications |
+| `web.scan` | T1595.002 | A scanner that names itself |
+| `web.wordlist` | T1595.003 | Many paths, most of them missing |
+| `shares.program` | T1021.002 | A program copied to the administrative shares of several hosts |
+| `harmless.backup` | - | A large upload to a backup server |
+| `harmless.monitoring` | - | One host checks many servers in turn |
+| `harmless.update-check` | - | A program asks for updates at regular times |
+| `harmless.block-list` | - | A mail server looks senders up in a block list |
+| `harmless.long-names` | - | Long names of storage servers |
+| `harmless.wrong-password` | - | Two typing errors, then a login |
+| `harmless.crawler` | - | A search engine reads many pages |
+| `harmless.self-signed` | - | The settings page of a printer |
+
+A label names the kind, the techniques of [MITRE ATT&CK](https://attack.mitre.org), whether it is an attack, first and last time, sources, targets and number of flows. `measures` holds what a detector could count, such as different ports, failed logins, missing names or bytes sent. Flows of FIN, NULL and Xmas scans are marked `edited`, because monitors name the state of a connection without SYN differently.
+
+The 39 attack kinds show 31 techniques. ATT&CK lists analytics on network traffic for 226 techniques (data of 23 December 2026). 26 of them are covered, which is 11.5%. Many of the others need a protocol without a model, such as RDP or ARP, or look like ordinary traffic. Patterns are typical and not copies of real tools. A detector that finds all of them can still miss real attacks.
+
+[FlowIncidents.py](Tools/FlowIncidents.py) proves each label. It recomputes the measures from the bytes and holds each incident against the rules of every other kind, since a label that fits two kinds would say little. It then damages the labels to prove that it notices.
+
+[ScoreAlerts.py](Tools/ScoreAlerts.py) compares alerts with labels. It reads notices of SwiftBeat and Zeek, alerts of SwiftBeat's `ids` command and Suricata's `eve.json`. It lists the rules that fired for each incident, and for each rule the alerts for attacks, harmless incidents and other traffic.
+
+```sh
+python3 -B Tools/FlowIncidents.py "$bench"
+python3 -B Tools/ScoreAlerts.py labels.jsonl flows.jsonl notice.log eve.json
+python3 -B Tools/ScoreAlerts.py --swiftbeat "$bench" path/to/swiftbeat ../SwiftBeat
+```
+
+With its sample policy and rules, SwiftBeat raises an alert for 23 of the 51 incidents that are attacks in `incidents-all.json`, and for 4 of the 8 harmless ones. In the office it is 9 of 11 attacks and 1 of 4 harmless incidents. Some of these alerts say little: a sample rule for large TCP payloads fires for most downloads, and causes 142,592 of the 143,555 alerts for ordinary flows. Nothing in the samples notices password guessing, beacons over HTTP or DNS tunnels. The samples show the syntax and are not meant as protection. The counting rules of the policy raise exactly the number of notices that follows from the expected flows.
+
 ## Expected records
 
 Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. `laterFragments` counts packets that only continue a fragmented one, because monitors that join fragments do not count them. A message without an answer, such as a syslog line or a BGP route, is a transaction with the outcome `ok` and no response. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
@@ -252,6 +346,7 @@ python3 -m venv /tmp/spb-check
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 /tmp/spb-check/bin/python -B Tools/FlowExport.py "$bench"
 /tmp/spb-check/bin/python -B Tools/FlowLinks.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowIncidents.py "$bench"
 ```
 
 `flow-check` feeds the generator straight into SwiftFlow, or reads a capture with its truth file, and compares every flow and transaction.
@@ -260,12 +355,13 @@ python3 -m venv /tmp/spb-check
 swift build --package-path FlowBench -c release
 check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-check"
 "$check" --profile Examples/flows-office.json --count 20000 --workers 0,4
+"$check" --incidents Examples/incidents-all.json
 "$check" flows.pcap flows.jsonl
 ```
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The profiles need SwiftFlow 0.14, which fixed what they had shown in 0.13. It has these known gaps, which `flow-check` counts under `gaps` without failing:
+The comparison needs a SwiftFlow later than 0.14. Version 0.14 counts retransmitted TCP bytes twice, reports no missing bytes, and does not notice SSH on port 443. SwiftFlow has these known gaps, which `flow-check` counts under `gaps` without failing:
 
 - It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
 - Its Kerberos tracker for UDP is not connected to the engine.
@@ -275,18 +371,18 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 
 ### Compare SwiftBeat's logs
 
-[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on both example profiles and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
+[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on five example profiles and on every kind of incident, and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-SwiftBeat 0.39 matches both profiles apart from these differences.
+A SwiftBeat later than 0.39, built with a SwiftFlow later than 0.14, matches apart from these differences. SwiftBeat 0.39 also has no `missed_bytes`, and other byte counts for connections with losses.
 
 | Difference | Cause |
 | --- | --- |
 | Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos, the databases or the models of phase 28 either |
-| `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
+| `TLS_PSK_WITH_AES_128_GCM_SHA256` and `TLS_RSA_WITH_3DES_EDE_CBC_SHA` appear as numbers in `ssl.log` | SwiftPacket has no names for them |
 
 SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HTTP/1.1 request `PRI *`. Later versions log its requests. The example profiles do not show this, since `http2` uses port 50051.
 
@@ -294,6 +390,7 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 
 - Only TCP connections with a `path` lose packets or react to congestion.
 - A flow has one client and one server. There is no multicast or broadcast, and IPv6 datagrams are never fragmented.
+- Only TCP and UDP are generated, so a closed UDP port sends no ICMP message, and there are no ping sweeps or ICMP tunnels.
 - Hosts keep no state between visits, such as a DNS cache or a Kerberos ticket.
 
 ## Roadmap
@@ -310,5 +407,5 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 29 | TCP loss, retransmission and congestion | Done |
 | 30 | IPFIX and NetFlow records | Done |
 | 31 | Calibration with public flow data, host roles and linked flows | Done |
-| 32 | Labelled anomalies for offline tests | Planned |
-| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs |
+| 32 | Labelled anomalies for offline tests | Done |
+| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs, and four counting notices |

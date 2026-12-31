@@ -162,6 +162,10 @@ struct ReadyFlow {
   var visit: UInt64?
   var part: ExpectedFlow.Part?
   var role: String?
+  /// The number of the incident that this flow belongs to.
+  var incident: Int?
+  /// Packets that replace those of the conversation.
+  var probe: Probe?
 
   /// When the last packet passes.
   var lastTime: UInt64 {
@@ -210,6 +214,7 @@ struct ReadyFlow {
     var packets = FlowPackets(
       conversation, start: start, roundTrip: roundTrip, segmentSize: segment,
       clientSequence: clientSequence, serverSequence: serverSequence, path: path, seed: pathSeed)
+    if let probe { return (FlowPackets(conversation, steps: probe.steps(self), from: packets), []) }
     guard !edits.isEmpty else { return (packets, []) }
     var steps = [PacketStep]()
     while let step = packets.next() {

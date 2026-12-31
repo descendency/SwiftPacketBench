@@ -47,6 +47,8 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   public var part: Part?
   /// The group of clients in the profile.
   public var role: String?
+  /// The incident that this flow belongs to. Its name is then the kind of the incident.
+  public var incident: Int?
 
   public enum Part: String, Codable, Sendable {
     /// Asks for the address of the next connection.
