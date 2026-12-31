@@ -407,6 +407,22 @@ The script groups the differences by kind and fails if there are any. It needs a
 - Only TCP and UDP are generated, so a closed UDP port sends no ICMP message, and there are no ping sweeps or ICMP tunnels.
 - Hosts keep no state between visits, such as a DNS cache or a Kerberos ticket.
 
+## Decode coverage
+
+The `coverage` command reports how many of the generated behaviours SwiftPacket turns into typed values.
+
+```sh
+swift-packet-bench flows --profile Examples/flows-coverage.json --count 8000 --truth flows.jsonl flows.pcap
+swift-packet-bench coverage flows.pcap flows.jsonl
+```
+
+It counts a behaviour as typed if SwiftPacket exposes it as a value, and as raw if it is isolated but left as bytes or text. Behaviours that are not about decoding, such as retries, do not count.
+
+- **Measured.** For CoAP and TACACS+ in full, and for parts of SIP, syslog and Kerberos, the command decodes every flow and compares what the values show with the truth record. It lists each difference, and a behaviour that a flow has but does not show counts as missing.
+- **Rated.** The rest comes from the table in `DecodeRatings.swift`, which was written by reading the parsers. Each later phase replaces ratings with measurements.
+
+With 8,000 flows and seed 1, SwiftPacket decodes 1,574 of 2,916 behaviours (54.0%), of which 553 were compared with the traffic. Another 17.3% are raw. Before phase 34 it was 43.4%, all of it rated. Seeds 7 and 8 give the same result. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
+
 ## Roadmap
 
 | Phase | Content | Status |
@@ -423,3 +439,8 @@ The script groups the differences by kind and fails if there are any. It needs a
 | 31 | Calibration with public flow data, host roles and linked flows | Done |
 | 32 | Labelled anomalies for offline tests | Done |
 | 33 | SwiftBeat log and alert validation | Done |
+| 34 | CoAP, TACACS+, SIP and syslog over TCP and Kerberos over UDP in SwiftPacket, and the decode coverage check | Done |
+| 35 | BGP, MySQL, PostgreSQL, Modbus, NTP, DHCP and syslog contents in SwiftPacket | Planned |
+| 36 | SMB, LDAP, Kerberos details and the remaining DNS records in SwiftPacket | Planned |
+| 37 | QUIC and HTTP/3, HTTP/2 frames, SSH and the rest of TLS in SwiftPacket | Planned |
+| 38 | Mail content, WebSocket, SIP bodies, NetFlow 9 and IPFIX records in SwiftPacket | Planned |

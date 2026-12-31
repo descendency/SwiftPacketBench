@@ -61,6 +61,8 @@ struct Arguments {
            swift-packet-bench flows --script FILE --packets (list the packets to edit)
            swift-packet-bench flows --protocols (list protocols and their cases)
            swift-packet-bench flows --incident-kinds (list incidents and their ATT&CK techniques)
+           swift-packet-bench coverage flows.pcap flows.jsonl [--json] (share of the generated
+               behaviours that SwiftPacket decodes)
            swift-packet-bench calibrate conn.log new-profile.json [--client ADDRESS]...
                [--least-percent N] [--json] (a profile with the measured mix of a Zeek log)
            swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng

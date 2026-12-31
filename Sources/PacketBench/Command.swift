@@ -39,6 +39,10 @@ package func runCommand(_ arguments: [String]) async -> Int32 {
       print(try FlowCommand(Array(arguments.dropFirst())).run())
       return 0
     }
+    if arguments.first == "coverage" {
+      print(try DecodeCoverage(Array(arguments.dropFirst())).run())
+      return 0
+    }
     if arguments.first == "calibrate" {
       print(try CalibrateCommand(Array(arguments.dropFirst())).run())
       return 0

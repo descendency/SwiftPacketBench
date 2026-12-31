@@ -47,8 +47,10 @@ extension DecoderRegistry {
     registry.route(udpPort: 5683, to: ApplicationLayer<CoAPMessage>.layerType)
     return registry
   }
+  /// The layers that ``inspection`` can produce. The editable CoAP layer here takes the place of
+  /// SwiftPacket's own.
   public static var inspectionLayers: [LayerType] {
-    LayerType.allBuiltIn + [
+    LayerType.allBuiltIn.filter { $0 != .coap } + [
       ApplicationLayer<CoAPMessage>.layerType,
       ApplicationLayer<MQTTFrames>.layerType, ApplicationLayer<SomeIPMessage>.layerType,
     ]

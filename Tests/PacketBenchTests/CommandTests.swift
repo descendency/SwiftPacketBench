@@ -1,4 +1,5 @@
 import BenchScenarios
+import FlowCraft
 import Foundation
 import SwiftPacket
 import Testing
@@ -236,4 +237,44 @@ func archiveReplay(mode: String) async throws {
   #expect(inspector.selected.audit().exact < ids.count)
   _ = try inspector.execute("bindings-reset")
   #expect(inspector.selected.audit().exact == ids.count)
+}
+
+@Test func decodeCoverage() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let (capture, truth) = (folder.appendingPathComponent("a.pcap"), folder.appendingPathComponent("a.jsonl"))
+  let profile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("Examples/flows-coverage.json")
+  _ = try FlowCommand([
+    "--profile", profile.path, "--count", "4400", "--truth", truth.path, capture.path,
+  ]).run()
+
+  let records = try DecodeCoverage.records(truth)
+  let report = try DecodeCoverage.report(CaptureFileReader(contentsOf: capture), records)
+  #expect(report.rows.count == 29)
+  for row in report.rows { #expect(row.differences.isEmpty, "\(row.name)") }
+  // These have a decoder for all that the generator writes.
+  for name in ["coap", "tacacs"] {
+    let row = try #require(report.rows.first { $0.name == name })
+    #expect(row.typed == row.behaviours && row.measured == row.behaviours && row.behaviours > 30)
+  }
+  #expect(report.typed > report.behaviours / 2)
+  #expect(try DecodeCoverage([capture.path, truth.path]).run() == report.text)
+
+  // Records that do not belong to the capture must not pass.
+  let shifted = Array(records.dropFirst())
+  let wrong = try DecodeCoverage.report(
+    CaptureFileReader(contentsOf: capture),
+    zip(records, shifted).map { try swap($0, behavioursOf: $1) })
+  #expect(wrong.rows.contains { !$0.differences.isEmpty })
+  #expect(throws: UsageError.self) { try DecodeCoverage([capture.path]) }
+}
+
+/// `record` with the behaviours and protocol of another.
+private func swap(_ record: FlowCraft.ExpectedFlow, behavioursOf other: FlowCraft.ExpectedFlow) throws -> FlowCraft.ExpectedFlow {
+  var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+  object["behaviours"] = other.behaviours
+  object["protocol"] = other.protocol
+  return try JSONDecoder().decode(FlowCraft.ExpectedFlow.self, from: JSONSerialization.data(withJSONObject: object))
 }

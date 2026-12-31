@@ -50,7 +50,7 @@ let package = Package(
     .testTarget(
       name: "PacketBenchTests",
       dependencies: [
-        "PacketBench", "BenchScenarios", .product(name: "SwiftPacket", package: "SwiftPacket"),
+        "PacketBench", "BenchScenarios", "FlowCraft", .product(name: "SwiftPacket", package: "SwiftPacket"),
       ]),
     .target(
       name: "BenchScenarios",
