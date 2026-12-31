@@ -1,5 +1,5 @@
 {
-  "clients": 200,
+  "clients": 400,
   "meanGapMicroseconds": 20000,
   "ipv6Percent": 25,
   "roundTripMicroseconds": [200, 40000],
@@ -311,6 +311,150 @@
     {
       "name": "postgres",
       "protocol": "postgres",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "ntp",
+      "protocol": "ntp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "syslog",
+      "protocol": "syslog",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "syslog-tcp",
+      "protocol": "syslog-tcp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "sip",
+      "protocol": "sip",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "sip-tcp",
+      "protocol": "sip-tcp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "dhcp",
+      "protocol": "dhcp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "bgp",
+      "protocol": "bgp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "modbus",
+      "protocol": "modbus",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "coap",
+      "protocol": "coap",
       "servers": 4,
       "weight": 1,
       "shapes": [

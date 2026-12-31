@@ -28,6 +28,8 @@ struct FlowPlan: Sequence, IteratorProtocol {
   private var clock: UInt64 = 0
   /// The next case of each service in a sweep.
   private var sweeps: [Int]
+  /// Flows so far from clients that take turns.
+  private var turns = 0
 
   init(_ profile: FlowProfile, seed: UInt64) throws {
     try profile.validate()
@@ -58,8 +60,13 @@ struct FlowPlan: Sequence, IteratorProtocol {
     let service = services[index]
     let shape = service.profile.shapes[Self.pick(service.profile.shapes.map(\.weight), &rng)]
     let ending = service.endings[Self.pick(service.endings.map(\.1), &rng)].0
-    let v6 = rng.next() % 100 < profile.ipv6Percent ?? 0
-    let clientIndex = Int(rng.next() % UInt64(profile.clients))
+    var v6 = rng.next() % 100 < profile.ipv6Percent ?? 0
+    var clientIndex = Int(rng.next() % UInt64(profile.clients))
+    if service.model.hasFixedClientPort {
+      v6 = false
+      clientIndex = turns % profile.clients
+      turns += 1
+    }
     let client = Self.client(clientIndex, v6: v6)
     let server = Self.server(
       Int(rng.next() % UInt64(service.profile.servers)), service: index,

@@ -49,7 +49,12 @@ def link_layer(flow, side, late):
     """IP bytes of one side. Zeek takes them from the IP header, without the Ethernet header."""
     total, after = flow[side], flow[late]
     packets = total["packets"] - after["packets"]
-    return total["frameBytes"] - after["frameBytes"] - 14 * packets
+    return total["frameBytes"] - after["frameBytes"] - 14 * packets - 20 * joined(total)
+
+
+def joined(total):
+    """Packets that disappear when a monitor joins fragments, each with an IPv4 header."""
+    return total.get("laterFragments", 0)
 
 
 def check_connection(flow, row, differences):
@@ -61,6 +66,7 @@ def check_connection(flow, row, differences):
                              ("resp", "fromServer", "serverAfterClose")):
         for field, total in (("bytes", "payloadBytes"), ("pkts", "packets")):
             expected[f"{name}_{field}"] = flow[side][total] - flow[late][total]
+        expected[f"{name}_pkts"] -= joined(flow[side])
         expected[f"{name}_ip_bytes"] = link_layer(flow, side, late)
     for field, value in expected.items():
         if row.get(field) != value:

@@ -8,6 +8,9 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
     /// Captured or truncated, frames count at their original length.
     public var frameBytes = 0
     public var payloadBytes = 0
+    /// Packets that continue a fragmented one. A monitor that joins fragments counts neither them
+    /// nor their headers. Nil if there are none.
+    public var laterFragments: Int?
   }
 
   public let id: UInt64
@@ -50,6 +53,7 @@ struct FlowTally {
       totals.packets += packets
       totals.frameBytes += frame
       totals.payloadBytes += payload
+      if packets > 1 { totals.laterFragments = (totals.laterFragments ?? 0) + packets - 1 }
     }
     flow.lastMicrosecond = max(flow.lastMicrosecond, step.time)
     if step.fromServer { add(&flow.fromServer) } else { add(&flow.fromClient) }

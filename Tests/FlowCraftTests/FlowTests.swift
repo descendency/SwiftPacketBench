@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 4408)
-  #expect(hash == 10_978_986_003_122_791_057)
+  #expect(result.packets.count == 4292)
+  #expect(hash == 18_267_582_681_176_665_069)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -101,7 +101,8 @@ private func script(
     let known = Set(model.behaviours.map(\.name))
     #expect(known.count == model.behaviours.count, "\(model.name) repeats a behaviour")
     #expect(Set(model.cases.map(\.name)).count == model.cases.count, "\(model.name) repeats a case")
-    for v6 in [false, true] {
+    // Clients of DHCP have no IPv6 address.
+    for v6 in model.name == "dhcp" ? [false] : [false, true] {
       for item in model.cases {
         var connection = FlowScript.Connection(
           item.name, start: 0, client: v6 ? "2001:db8::1" : "10.0.0.1", clientPort: 50000,
@@ -124,7 +125,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 3000)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 4400)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -167,6 +168,30 @@ private func script(
     ])
   #expect(
     missing["postgres"] == ["login.scram-sha-256-plus", "login.gss", "login.sspi", "session.gss"])
+  #expect(
+    missing["ntp"].map { Set($0) } == [
+      "mode.broadcast", "auth.autokey", "nts.key-establishment", "mode.interleaved", "control.ASYNCMSG",
+    ])
+  #expect(missing["syslog"] == ["data.ssign"])
+  #expect(missing["syslog-tcp"] == ["data.ssign", "session.tls"])
+  let calls = ["auth.AKAv1-MD5", "content.smime", "call.forked"]
+  #expect(missing["sip"] == calls)
+  #expect(missing["sip-tcp"] == calls + ["session.tls", "session.websocket"])
+  #expect(
+    missing["dhcp"].map { Set($0) } == [
+      "path.link-broadcast", "message.BULKLEASEQUERY", "message.FORCERENEW", "option.authentication",
+    ])
+  #expect(
+    missing["bgp"].map { Set($0) } == [
+      "attribute.BGPsec_PATH", "attribute.ATTR_SET", "capability.bgpsec", "family.l2vpn-vpls",
+      "family.ipv4-sr-policy", "session.tcp-md5", "session.tcp-ao",
+    ])
+  #expect(missing["modbus"] == ["session.tls"])
+  #expect(
+    missing["coap"].map { Set($0) } == [
+      "option.Q-Block1", "option.Q-Block2", "session.multicast", "session.dtls", "option.OSCORE",
+      "token.extended",
+    ])
   #expect(missing["http2"] == ["method.TRACE", "start.upgrade"])
   #expect(missing["h2"] == ["method.TRACE"])
   #expect(
@@ -205,6 +230,25 @@ private func script(
     while true { seen.insert(try pool.take(client: 0, at: PortPool.restMicroseconds + 1000)) }
   }
   #expect(!seen.contains(51820) && seen.count == 65536 - 49152 - 1)
+}
+
+/// A client has one port 68, so it can start only one DHCP exchange in two minutes.
+@Test func fixedPortsRest() throws {
+  var pool = PortPool(clients: 2)
+  try pool.take(68, client: 0, at: 0)
+  try pool.take(68, client: 1, at: 0)
+  #expect(throws: FlowError.self) { try pool.take(68, client: 0, at: 10) }
+  pool.release(68, client: 0, at: 1000)
+  #expect(throws: FlowError.self) { try pool.take(68, client: 0, at: PortPool.restMicroseconds + 999) }
+  try pool.take(68, client: 0, at: PortPool.restMicroseconds + 1000)
+
+  var profile = try profile("flows-coverage")
+  profile.services = profile.services.filter { $0.name == "dhcp" }
+  let flows = try generate(FlowStream(profile: profile, flows: 60)).flows
+  #expect(Set(flows.map(\.clientPort)) == [67, 68])
+  #expect(flows.allSatisfy { !$0.client.contains(":") })
+  profile.clients = 10
+  #expect(throws: FlowError.self) { try generate(FlowStream(profile: profile, flows: 60)) }
 }
 
 /// Memory follows the flows that are open together, so it must not grow with the total.

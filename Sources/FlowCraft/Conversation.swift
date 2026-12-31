@@ -154,6 +154,8 @@ public struct Conversation: Equatable, Sendable {
 
   public var transport: Transport
   public var serverPort: UInt16
+  /// A port that the protocol fixes, such as 68 for DHCP. Otherwise the client uses any free port.
+  public var clientPort: UInt16?
   public var messages: [Message] = []
   public var ending: Ending = .closed
   public var transactions: [ExpectedTransaction] = []
