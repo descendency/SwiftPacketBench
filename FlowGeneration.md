@@ -397,8 +397,8 @@ The script groups the differences by kind and fails if there are any. It needs a
 | No log for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, apart from `conn.log` | SwiftFlow has no analyzers for them |
 | Nothing from a compressed MySQL session | SwiftFlow does not decompress it |
 | No Kerberos over UDP, no service `quic` for a handshake without an answer, and no `content_gap` if the last bytes before a FIN are lost | Fixed after SwiftFlow 0.15 |
-| `weird.log` calls control and private messages of NTP and keep-alives of SIP broken | SwiftPacket reads them as time messages and requests |
-| `TLS_PSK_WITH_AES_128_GCM_SHA256`, `TLS_RSA_WITH_3DES_EDE_CBC_SHA` and `TLS_RSA_WITH_RC4_128_SHA` appear as numbers | SwiftPacket has no names for them |
+| `weird.log` calls control and private messages of NTP and keep-alives of SIP broken | SwiftPacket 0.7 reads them as time messages and requests |
+| `TLS_PSK_WITH_AES_128_GCM_SHA256`, `TLS_RSA_WITH_3DES_EDE_CBC_SHA` and `TLS_RSA_WITH_RC4_128_SHA` appear as numbers | SwiftPacket 0.7 has no names for them |
 
 ## Limits
 

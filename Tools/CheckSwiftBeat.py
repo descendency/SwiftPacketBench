@@ -29,7 +29,7 @@ COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"}
 LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", *COMMANDS.values())
-# SwiftPacket has no names for these.
+# SwiftPacket 0.7 has no names for these, so either form is right.
 NUMBERS = {
     "TLS_PSK_WITH_AES_128_GCM_SHA256": "0x00A8", "TLS_RSA_WITH_3DES_EDE_CBC_SHA": "0x000A",
     "TLS_RSA_WITH_RC4_128_SHA": "0x0005"}
@@ -203,7 +203,7 @@ def check_weird(flow, rows, differences):
     for row in rows:
         if row["name"] == "content_gap":
             continue
-        # SwiftPacket reads each NTP message as one about time, and takes a SIP keep-alive for a request.
+        # SwiftPacket 0.7 reads each NTP message as one about time, and takes a SIP keep-alive for a request.
         known = {"ntp": "NTP: ", "sip": "SIP: malformed: invalid SIP start line"}.get(flow.get("protocol"))
         about_time = not {"mode.control", "mode.private"} & set(flow["behaviours"])
         if known and row.get("addl", "").startswith(known) and not (known[0] == "N" and about_time):
@@ -264,6 +264,8 @@ def compare(truth, folder):
     records = collections.defaultdict(list)
     for name in LOGS:
         for row in logs[name]:
+            if row.get("cipher") in NUMBERS:
+                row["cipher"] = NUMBERS[row["cipher"]]
             records[name, row["uid"]].append(row)
     weird = collections.defaultdict(list)
     for row in logs["weird"]:
