@@ -254,12 +254,10 @@ func archiveReplay(mode: String) async throws {
   let report = try DecodeCoverage.report(CaptureFileReader(contentsOf: capture), records)
   #expect(report.rows.count == 29)
   for row in report.rows { #expect(row.differences.isEmpty, "\(row.name)") }
-  // These have a decoder for all that the generator writes.
-  for name in ["coap", "tacacs"] {
-    let row = try #require(report.rows.first { $0.name == name })
-    #expect(row.typed == row.behaviours && row.measured == row.behaviours && row.behaviours > 30)
+  // SwiftPacket decodes all that the generator writes.
+  for row in report.rows {
+    #expect(row.typed == row.behaviours && row.measured == row.behaviours && row.behaviours > 10, "\(row.name)")
   }
-  #expect(report.typed > report.behaviours / 2)
   #expect(try DecodeCoverage([capture.path, truth.path]).run() == report.text)
 
   // Records that do not belong to the capture must not pass.
@@ -277,4 +275,63 @@ private func swap(_ record: FlowCraft.ExpectedFlow, behavioursOf other: FlowCraf
   object["behaviours"] = other.behaviours
   object["protocol"] = other.protocol
   return try JSONDecoder().decode(FlowCraft.ExpectedFlow.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
+/// SwiftPacket reads the flow records that the exporter wrote.
+@Test(arguments: [ExportSettings.Format.netflow9, .ipfix], [false, true])
+func exportedRecordsDecode(_ format: ExportSettings.Format, _ short: Bool) throws {
+  let ipfix = format == .ipfix
+  var settings = ExportSettings(format: format)
+  settings.domain = 77
+  settings.optionRecords = true
+  settings.shortCounters = short
+  if ipfix { (settings.bidirectional, settings.applicationNames) = (true, true) }
+  var exporter = try FlowExporter(settings)
+  let profile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("Examples/flows-coverage.json")
+  var stream = try FlowStream(
+    profile: JSONDecoder().decode(FlowProfile.self, from: Data(contentsOf: profile)), flows: 300, seed: 5)
+  while let packet = try stream.next() { exporter.observe(packet) }
+  try exporter.finish()
+
+  var session = NetFlowSession()
+  var records = [NetFlowRecord]()
+  for packet in exporter.output {
+    let layers = Packet.decode(Data(packet.bytes), startingAt: .ethernet, using: .standard)
+    let message = try #require(layers.layer(NetFlow.self))
+    #expect(message.observationDomainID == 77)
+    let contents = try session.receive(message)
+    #expect(contents.unknownSets.isEmpty && (contents.missedCount ?? 0) == 0)
+    records += contents.records
+  }
+  #expect(records.contains { $0.isOptions })
+  let flows = records.filter { !$0.isOptions }
+  #expect(flows.count == exporter.exported.count && flows.count > 300)
+  func number(_ value: NetFlowValue?) -> UInt64? { if case .unsigned(let number)? = value { number } else { nil } }
+  func address(_ record: NetFlowRecord, _ side: String) -> String? {
+    switch record[side + "IPv4Address"] ?? record[side + "IPv6Address"] {
+    case .ipv4(let address)?: address.description
+    case .ipv6(let address)?: address.description
+    default: nil
+    }
+  }
+  for (flow, truth) in zip(flows, exporter.exported) {
+    #expect(address(flow, "source") == truth.source && address(flow, "destination") == truth.destination)
+    let values: [(String, UInt64)] = [
+      ("sourceTransportPort", UInt64(truth.sourcePort)), ("destinationTransportPort", UInt64(truth.destinationPort)),
+      ("protocolIdentifier", UInt64(truth.protocol)), ("ipClassOfService", UInt64(truth.tos)),
+      ("tcpControlBits", UInt64(truth.tcpFlags)), ("packetDeltaCount", truth.packets),
+      ("octetDeltaCount", truth.octets), ("ingressInterface", UInt64(truth.input)),
+      ("egressInterface", UInt64(truth.output)),
+    ]
+    for (name, value) in values { #expect(number(flow[name]) == value, "\(name)") }
+    if ipfix {
+      #expect(flow["flowStartMilliseconds"] == .time(Int64(truth.firstMillisecond) * 1_000_000))
+      #expect(flow["flowEndMilliseconds"] == .time(Int64(truth.lastMillisecond) * 1_000_000))
+      #expect(number(flow["flowEndReason"]) == UInt64(truth.endReason))
+    }
+    #expect(number(flow.reverse("packetDeltaCount")) == truth.reverse?.packets)
+    #expect(number(flow.reverse("octetDeltaCount")) == truth.reverse?.octets)
+    #expect(flow["applicationName"] == truth.application.map { .text($0) })
+  }
 }

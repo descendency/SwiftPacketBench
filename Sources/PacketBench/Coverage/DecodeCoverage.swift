@@ -4,8 +4,8 @@ import SwiftPacket
 
 /// The `coverage` subcommand: how much of the generated traffic SwiftPacket decodes.
 ///
-/// For the groups in ``measured``, it decodes every flow and compares the behaviours that the typed
-/// values show with those in the flow's truth record. ``DecodeRatings`` covers the rest.
+/// It decodes every flow and compares the behaviours that the typed values show with those in the
+/// flow's truth record. ``NotDecoding`` lists those that do not count.
 struct DecodeCoverage {
   private let capture, truth: URL
   private var json = false
@@ -42,8 +42,6 @@ struct DecodeCoverage {
       /// Behaviours in the truth file, without those that are not about decoding.
       var behaviours = 0
       var typed = 0
-      /// Isolated, but left as bytes or text.
-      var raw = 0
       /// Behaviours whose result comes from decoding the capture.
       var measured = 0
       /// Measured behaviours that some flow has and its decoded values do not show, or the reverse.
@@ -53,19 +51,18 @@ struct DecodeCoverage {
     let rows: [Row]
     var behaviours: Int { rows.reduce(0) { $0 + $1.behaviours } }
     var typed: Int { rows.reduce(0) { $0 + $1.typed } }
-    var raw: Int { rows.reduce(0) { $0 + $1.raw } }
 
     var text: String {
       func percent(_ part: Int, _ whole: Int) -> String {
         String(format: "%5.1f%%", whole == 0 ? 0 : Double(part) * 100 / Double(whole))
       }
-      func line(_ name: String, _ total: Int, _ typed: Int, _ raw: Int, _ measured: Int) -> String {
+      func line(_ name: String, _ total: Int, _ typed: Int, _ measured: Int) -> String {
         name.padding(toLength: 13, withPad: " ", startingAt: 0)
-          + " \(percent(typed, total)) typed  \(percent(typed + raw, total)) with raw  \(typed) of \(total)"
+          + " \(percent(typed, total)) typed  \(typed) of \(total)"
           + (measured == 0 ? "" : ", \(measured) measured")
       }
-      var lines = rows.map { line($0.name, $0.behaviours, $0.typed, $0.raw, $0.measured) }
-      lines.append(line("total", behaviours, typed, raw, rows.reduce(0) { $0 + $1.measured }))
+      var lines = rows.map { line($0.name, $0.behaviours, $0.typed, $0.measured) }
+      lines.append(line("total", behaviours, typed, rows.reduce(0) { $0 + $1.measured }))
       for row in rows where !row.differences.isEmpty {
         lines.append("\(row.name) differs from the truth file: \(row.differences.joined(separator: ", "))")
       }
@@ -92,19 +89,15 @@ struct DecodeCoverage {
       var row = rows[name]!
       row.differences = wrong[name, default: []].sorted()
       for behaviour in behaviours.sorted() {
-        let rating: DecodeRatings.Rating
-        if let measured = measured[name], measured.covers(behaviour) {
-          row.measured += 1
-          let failed = wrong[name]?.contains("\(behaviour) not shown") == true
-          rating = failed ? .missing : .typed
-        } else {
-          rating = DecodeRatings.rating(behaviour, of: name)
-        }
-        if rating == .notDecoding { continue }
+        let isMeasured = measured[name]?.covers(behaviour) == true
+        if !isMeasured, NotDecoding.contains(behaviour, of: name) { continue }
         row.behaviours += 1
-        if rating == .typed { row.typed += 1 }
-        if rating == .raw { row.raw += 1 }
-        if rating == .missing { row.missing.append(behaviour) }
+        if isMeasured { row.measured += 1 }
+        if isMeasured, wrong[name]?.contains("\(behaviour) not shown") != true {
+          row.typed += 1
+        } else {
+          row.missing.append(behaviour)
+        }
       }
       rows[name] = row
     }
@@ -119,6 +112,8 @@ struct DecodeCoverage {
     var datagrams: [(fromServer: Bool, layer: any Layer)] = []
     /// TCP bytes in sequence order, without repeated ones, and in turns of the two sides.
     var turns: [Turn] = []
+    /// The size of each TCP segment that brought new bytes.
+    var segments: [(fromServer: Bool, size: Int)] = []
     var client: Data { turns.reduce(into: Data()) { if !$1.fromServer { $0 += $1.bytes } } }
     var server: Data { turns.reduce(into: Data()) { if $1.fromServer { $0 += $1.bytes } } }
   }
@@ -210,6 +205,7 @@ struct DecodeCoverage {
             if tcp.payload.isEmpty { return }
             let new = side.add(tcp.sequenceNumber, tcp.payload)
             if new.isEmpty { return }
+            flows[index].segments.append((fromServer, new.count))
             if flows[index].turns.last?.fromServer == fromServer {
               flows[index].turns[flows[index].turns.count - 1].bytes += new
             } else {
@@ -243,7 +239,9 @@ struct DecodeCoverage {
     }
   }
 
-  static let measured = [devices, infrastructure, databases, services, directories, security, web].reduce(into: [:]) { $0.merge($1) { $1 } }
+  static let measured = [
+    devices, infrastructure, databases, services, directories, security, web, mail, calls, text,
+  ].reduce(into: [:]) { $0.merge($1) { $1 } }
 
   /// Everything that `next` finds in a stream, up to what it cannot read.
   static func layers(_ stream: Data, _ next: (Data) -> (any Layer, Int)?) -> [any Layer] {

@@ -12,20 +12,6 @@ extension DecodeCoverage {
     "tacacs": Check(
       scope: ["authentication", "authorization", "accounting", "body", "version", "connection.single"],
       observe: tacacs),
-    "sip": Check(scope: sipScope, observe: { flow, _ in sip(flow.datagrams.map(\.layer)) }),
-    "sip-tcp": Check(
-      scope: sipScope,
-      observe: { flow, _ in
-        sip([flow.client, flow.server].flatMap { stream in
-          layers(stream) { bytes in
-            switch SIPFramer.parse(bytes) {
-            case .message(let message, let count): return (message, count)
-            case .keepAlive(let count): return (Payload(bytes.prefix(count)), count)
-            case .incomplete, .malformed: return nil
-            }
-          }
-        })
-      }),
     "syslog": Check(
       scope: syslogParts.union(["facility", "severity", "message.long"]),
       observe: { flow, _ in syslog(flow.datagrams.compactMap { $0.layer as? Syslog }) }),
@@ -154,35 +140,6 @@ extension DecodeCoverage {
           }
         }
       }
-    }
-    return shown
-  }
-
-  private static let sipScope: Set<String> = ["method", "code", "header", "form", "path", "keepalive"]
-  private static let sipHeaders: [String] =
-    ((try? ProtocolCatalog.model("sip").behaviours) ?? []).compactMap {
-      $0.name.hasPrefix("header.") ? String($0.name.dropFirst(7)) : nil
-    }
-
-  private static func sip(_ layers: [any Layer]) -> Set<String> {
-    var shown = Set<String>()
-    for layer in layers {
-      guard let message = layer as? SIP else {
-        if let payload = layer as? Payload, payload.bytes.allSatisfy({ $0 == 13 || $0 == 10 }) {
-          shown.insert("keepalive.crlf")
-        }
-        continue
-      }
-      switch message.kind {
-      case .request(let method, _, _): shown.insert("method.\(method)")
-      case .response(_, let code, _): shown.insert("code.\(code)")
-      }
-      for name in sipHeaders where message.header(name) != nil { shown.insert("header.\(name)") }
-      if message.headers.contains(where: { $0.name.count == 1 }) { shown.insert("form.compact") }
-      // The decoder joins folded lines, so the bytes tell that there was one.
-      let head = message.layerContents.dropLast(message.body.count)
-      if head.range(of: Data("\r\n ".utf8)) != nil, message.header("Via") != nil { shown.insert("form.folded") }
-      if message.values(of: "Via").count > 1 { shown.insert("path.several-hops") }
     }
     return shown
   }

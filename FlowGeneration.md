@@ -416,12 +416,9 @@ swift-packet-bench flows --profile Examples/flows-coverage.json --count 8000 --t
 swift-packet-bench coverage flows.pcap flows.jsonl
 ```
 
-It counts a behaviour as typed if SwiftPacket exposes it as a value, and as raw if it is isolated but left as bytes or text. Behaviours that are not about decoding, such as retries, do not count.
+The command decodes every flow and compares what SwiftPacket's typed values show with the truth record. It opens TLS and other encryption with the keys in the truth record. A behaviour counts as typed only if every flow that has it shows it. The command lists each difference. Behaviours that are not about decoding, such as retries, do not count, and `NotDecoding.swift` names them.
 
-- **Measured.** For CoAP, TACACS+, BGP, Modbus, MySQL, PostgreSQL, NTP, DHCP, syslog, DNS, LDAP, Kerberos and SMB in full, and for parts of SIP, the command decodes every flow and compares what the values show with the truth record. It opens TLS and other encryption with the keys in the truth record. It lists each difference, and a behaviour that a flow has but does not show counts as missing.
-- **Rated.** The rest comes from the table in `DecodeRatings.swift`, which was written by reading the parsers. Each later phase replaces ratings with measurements.
-
-With 8,000 flows and seed 1, SwiftPacket decodes 2,740 of 2,930 behaviours (93.5%), of which 2,235 were compared with the traffic. Another 4.0% are raw. Before phase 34 it was 43.4%, all of it rated, after it 54.0%, after phase 35 73.0%, and after phase 36 81.8%. Seeds 7 and 8 give the same result. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
+With 8,000 flows and seed 1, SwiftPacket decodes all 2,930 behaviours. Before phase 34 it was 43.4%, judged by reading the parsers. After phases 34 to 37 it was 54.0%, 73.0%, 81.8% and 93.5%. Seeds 7 and 8 also give 100%. The figure says that SwiftPacket reads what this generator writes, not that it reads everything a protocol allows. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
 
 ## Roadmap
 
@@ -443,4 +440,4 @@ With 8,000 flows and seed 1, SwiftPacket decodes 2,740 of 2,930 behaviours (93.5
 | 35 | BGP, MySQL, PostgreSQL, Modbus, NTP, DHCP and syslog contents in SwiftPacket | Done |
 | 36 | SMB, LDAP, Kerberos details and the remaining DNS records in SwiftPacket | Done |
 | 37 | QUIC and HTTP/3, HTTP/2 frames, SSH and the rest of TLS in SwiftPacket | Done |
-| 38 | Mail content, WebSocket, SIP bodies, NetFlow 9 and IPFIX records in SwiftPacket | Planned |
+| 38 | Mail, HTTP, FTP, Redis and SIP contents, NetFlow 9 and IPFIX records in SwiftPacket, and every behaviour measured | Done |

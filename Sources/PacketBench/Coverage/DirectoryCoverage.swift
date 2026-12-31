@@ -9,7 +9,7 @@ extension DecodeCoverage {
       scope: dnsScope, loose: ["type", "signed", "answer.several"],
       observe: { flow, _ in dns(flow.datagrams.compactMap { flow in (flow.layer as? DNS).map { (flow.fromServer, $0) } }) }),
     "dns-tcp": Check(
-      scope: dnsScope.union(["stream.pipelining", "stream.reordered", "stream.reuse"]),
+      scope: dnsScope.union(["stream.pipelining", "stream.reordered", "stream.reuse", "stream.split"]),
       loose: ["type", "signed", "answer.several", "stream.reuse"], observe: dnsStream),
     "ldap": Check(
       scope: [
@@ -58,6 +58,8 @@ extension DecodeCoverage {
     let queries = found.filter { !$0.fromServer }.map(\.message.id)
     let replies = found.filter(\.fromServer).map(\.message.id)
     if queries.count > 1 { shown.insert("stream.reuse") }
+    // The length of a message arrives before the message, which the framer has to wait for.
+    if !replies.isEmpty, flow.segments.contains(where: { $0.fromServer && $0.size == 2 }) { shown.insert("stream.split") }
     if zip(found, found.dropFirst()).contains(where: { !$0.fromServer && !$1.fromServer }) {
       shown.insert("stream.pipelining")
     }
