@@ -32,6 +32,8 @@ final class Verifier: @unchecked Sendable {
   /// What SwiftFlow made of each connection with packet edits, by flow name.
   private(set) var edited = [String: String]()
   private(set) var editedFlows = 0
+  /// Flows with missing bytes, whose transactions are not compared.
+  private(set) var partialFlows = 0
   private(set) var states = [String: Int]()
   private(set) var outcomes = [String: Int]()
   /// Known shortcomings of SwiftFlow, which do not fail the check.
@@ -124,6 +126,22 @@ final class Verifier: @unchecked Sendable {
         expected.fromServer, expected.serverAfterClose, found.responderPackets,
         found.responderDatagramBytes, found.responderBytes)
     var faults = [String]()
+    if expected.transport == .tcp {
+      // Bytes by sequence number, which leave out repeated ones.
+      func stream(_ stream: ExpectedStream?, _ totals: ExpectedFlow.Totals, _ late: ExpectedFlow.Totals) -> Int {
+        stream.map { Int($0.streamBytes + $0.missingBytes) } ?? totals.payloadBytes - late.payloadBytes
+      }
+      let path = expected.path
+      if found.originatorStreamBytes
+        != stream(path?.fromClient, expected.fromClient, expected.clientAfterClose)
+        || found.responderStreamBytes
+          != stream(path?.fromServer, expected.fromServer, expected.serverAfterClose)
+      {
+        faults.append("stream bytes")
+      }
+      let missing = path.map { Int($0.fromClient.missingBytes + $0.fromServer.missingBytes) } ?? 0
+      if found.missedBytes != missing { faults.append("missed bytes \(found.missedBytes ?? -1)") }
+    }
     if !sameTotals { faults.append("totals") }
     if found.state != state { faults.append("state \(found.state.rawValue)") }
     if abs(start - Double(expected.firstMicrosecond)) >= 1.5 { faults.append("start \(start)") }
@@ -156,6 +174,13 @@ final class Verifier: @unchecked Sendable {
       else { return false }
       transactions[match.uid] = nil
       guard !match.expected.edited else { return true }
+      // Bytes that the capture lacks may hide or cut any message.
+      if let path = match.expected.path,
+        path.fromClient.missingBytes + path.fromServer.missingBytes > 0
+      {
+        partialFlows += 1
+        return true
+      }
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {

@@ -105,6 +105,9 @@ public struct FlowProfile: Codable, Equatable, Sendable {
   public var ipv6Percent: UInt64?
   public var roundTripMicroseconds: Quantiles
   public var services: [Service]
+  /// Networks between the hosts, for TCP connections without linked ones. Without this list nothing
+  /// is lost.
+  public var paths: [NetworkPath]?
 
   /// Rejects anything that planning could not use.
   public func validate() throws {
@@ -121,6 +124,15 @@ public struct FlowProfile: Codable, Equatable, Sendable {
     }
     guard Set(services.map(\.name)).count == services.count else {
       throw FlowError("Service names must differ")
+    }
+    if let paths {
+      for path in paths {
+        try path.validate("profile")
+        guard path.faults == nil else { throw FlowError("Only scripts can place single faults") }
+      }
+      guard paths.contains(where: { $0.weight ?? 1 > 0 }) else {
+        throw FlowError("paths need a positive weight")
+      }
     }
     for service in services {
       func check(_ ok: Bool, _ reason: String) throws {

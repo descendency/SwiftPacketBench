@@ -14,6 +14,7 @@ FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and 
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
 """
@@ -45,6 +46,7 @@ import FlowDirectory
 import FlowLines
 import FlowQUIC
 import FlowSecrets
+import FlowTCP
 import FlowWeb
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
@@ -68,7 +70,9 @@ def ones(data):
     return total
 
 
-Packet = collections.namedtuple("Packet", "time server seq ack flags payload size bad fragment")
+Packet = collections.namedtuple(
+    "Packet", "time server seq ack flags payload size bad fragment window options mark",
+    defaults=(0, b"", 0))
 
 
 class Flow:
@@ -114,15 +118,18 @@ def decode(frame):
     if fragment:
         ports = struct.unpack("!HH", body[:4]) if offset == 0 else None
         payload = body[8:] if offset == 0 else body
-        return protocol, addresses, ports, (0, 0, 0), payload, bad, True
+        return protocol, addresses, ports, (0, 0, 0), payload, bad, True, (0, b"", 0)
     pseudo = source + target + struct.pack("!II", len(body), protocol)
     bad |= ones(pseudo + body) != 0xFFFF
     ports = struct.unpack("!HH", body[:4])
     if protocol == 6:
-        seq, ack, data, flags = struct.unpack("!IIBB", body[4:14])
-        return protocol, addresses, ports, (seq, ack, flags), body[(data >> 4) * 4 :], bad, False
+        seq, ack, data, flags, window = struct.unpack("!IIBBH", body[4:16])
+        data = (data >> 4) * 4
+        mark = (frame[15] if kind == 0x0800 else frame[15] >> 4) & 3
+        extra = window, body[20:data], mark
+        return protocol, addresses, ports, (seq, ack, flags), body[data:], bad, False, extra
     check(protocol == 17 and struct.unpack("!H", body[4:6])[0] == len(body), "bad UDP length")
-    return protocol, addresses, ports, (0, 0, 0), body[8:], bad, False
+    return protocol, addresses, ports, (0, 0, 0), body[8:], bad, False, (0, b"", 0)
 
 
 def assign(capture, truths):
@@ -143,7 +150,8 @@ def assign(capture, truths):
         truncated = size != len(frame)
         if truncated:
             frame = frame + bytes(size - len(frame))
-        protocol, addresses, ports, (seq, ack, flags), payload, bad, fragment = decode(frame)
+        protocol, addresses, ports, (seq, ack, flags), payload, bad, fragment, extra = (
+            decode(frame))
         name = "tcp" if protocol == 6 else "udp"
         if ports is None:
             ports = parts[addresses]
@@ -163,7 +171,8 @@ def assign(capture, truths):
                 break
         check(len(found) == 1, f"packet {count} belongs to {len(found)} flows")
         found[0].packets.append(
-            Packet(time, server, seq, ack, flags, payload, size, bad or truncated, fragment)
+            Packet(time, server, seq, ack, flags, payload, size, bad or truncated, fragment,
+                   *extra)
         )
     return flows, count
 
@@ -587,7 +596,14 @@ def check_flow(flow, proven):
     client = server = b""
     marks = None
     if truth["transport"] == "tcp":
-        client, server, marks = streams(flow)
+        if "path" in truth:
+            proven["tcp/tcp"] |= FlowTCP.check_path(flow)
+            if FlowTCP.is_partial(truth):
+                return "partial"
+            flow = FlowTCP.without_faults(flow)
+            client, server, marks = FlowTCP.contents(flow)
+        else:
+            client, server, marks = streams(flow)
     kinds = {item["kind"] for item in truth["transactions"]}
     if truth.get("protocol") in ("tls", "ssh") and (client or server):
         kind = truth["protocol"]
@@ -685,6 +701,8 @@ def examples(bench):
             "coverage": ["--profile", root / "flows-coverage.json", "--count", "4400"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
+            "loss": ["--profile", root / "flows-loss.json", "--count", "4000",
+                     "--script", root / "flows-loss-script.json"],
             "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],
         }
         for run, options in runs.items():

@@ -3,7 +3,7 @@
 
 Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
-Runs `swiftbeat logs` on two example captures and checks conn.log, http.log, dns.log, ssl.log and
+Runs `swiftbeat logs` on three example captures and checks conn.log, http.log, dns.log, ssl.log and
 ssh.log field by field. Names follow Zeek, whose log format SwiftBeat
 uses. Differences are grouped by kind, and any difference gives exit status 1.
 """
@@ -52,6 +52,12 @@ def link_layer(flow, side, late):
     return total["frameBytes"] - after["frameBytes"] - 14 * packets - 20 * joined(total)
 
 
+def missing(flow):
+    """Payload bytes that the capture lacks."""
+    path = flow.get("path")
+    return path["fromClient"]["missingBytes"] + path["fromServer"]["missingBytes"] if path else 0
+
+
 def joined(total):
     """Packets that disappear when a monitor joins fragments, each with an IPv4 header."""
     return total.get("laterFragments", 0)
@@ -62,10 +68,16 @@ def check_connection(flow, row, differences):
     state = ("SF" if flow["fromServer"]["packets"] else "S0") if udp else STATES[flow["ending"]]
     end = flow.get("closeMicrosecond", flow["lastMicrosecond"])
     expected = {"conn_state": state}
+    path = flow.get("path")
+    if path:
+        expected["missed_bytes"] = missing(flow)
     for name, side, late in (("orig", "fromClient", "clientAfterClose"),
                              ("resp", "fromServer", "serverAfterClose")):
         for field, total in (("bytes", "payloadBytes"), ("pkts", "packets")):
             expected[f"{name}_{field}"] = flow[side][total] - flow[late][total]
+        if path:
+            # Zeek takes the size from the sequence numbers, so repeated bytes count once.
+            expected[f"{name}_bytes"] = path[side]["streamBytes"] + path[side]["missingBytes"]
         expected[f"{name}_pkts"] -= joined(flow[side])
         expected[f"{name}_ip_bytes"] = link_layer(flow, side, late)
     for field, value in expected.items():
@@ -161,6 +173,9 @@ def compare(truth, folder):
                 for field in ("conn_state", "orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts")}
             continue
         check_connection(flow, row, differences)
+        # Bytes that the capture lacks may hide or cut any message.
+        if missing(flow):
+            continue
         found = [{"method": item.get("method"), "uri": item.get("uri"),
                   "status_code": item.get("status_code")} for item in mine["http"]]
         check_rows("http.log", flow, http_rows(flow), found, differences)
@@ -189,6 +204,7 @@ def main():
     failed = False
     runs = {
         "coverage": ["--profile", root / "flows-coverage.json"],
+        "loss": ["--profile", root / "flows-loss.json", "--script", root / "flows-loss-script.json"],
         "office": ["--profile", root / "flows-office.json", "--script", root / "flows-script.json"],
     }
     with tempfile.TemporaryDirectory() as name:

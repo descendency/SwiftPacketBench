@@ -115,7 +115,9 @@ public struct FlowStream: Sendable {
     } else {
       free.append(top.slot)
       openFlows -= 1
-      finished.append(flow.tally.flow)
+      let record = flow.tally.finished(flow.packets)
+      if let path = record.path { coverage.note(NetworkPath.coverageName, Set(path.behaviours)) }
+      finished.append(record)
       if let client = flow.clientIndex {
         ports.release(flow.tally.flow.clientPort, client: client, at: flow.tally.flow.lastMicrosecond)
       }
@@ -163,7 +165,10 @@ public struct FlowStream: Sendable {
         firstMicrosecond: step.time, lastMicrosecond: step.time, ending: conversation.ending,
         transactions: conversation.transactions, behaviours: conversation.behaviours.sorted(),
         protocol: conversation.protocol,
-        keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog))
+        keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog),
+      path: ready.path.map {
+        PathTally($0, client: ready.clientSequence, server: ready.serverSequence)
+      })
     let flow = Open(
       packets: packets, step: step, changes: changes,
       client: FrameWriter(
@@ -196,7 +201,7 @@ public struct FlowStream: Sendable {
     func write(_ writer: inout FrameWriter) throws -> [[UInt8]] {
       try writer.write(
         content, from: step.offset, count: step.length, seq: step.seq, ack: step.ack,
-        flags: step.flags, change: change, to: &frame)
+        flags: step.flags, change: change, wire: step.wire, to: &frame)
       // Datagrams above the usual Ethernet limit are split, as a sender would do.
       let limit = change?.fragmentMTU ?? 1500
       guard frame.count - 14 > limit, change?.fragmentMTU != nil || flow.tally.flow.transport == .udp

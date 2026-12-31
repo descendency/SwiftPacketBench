@@ -105,6 +105,36 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 
 A distribution is a list of evenly spaced percentiles, or an object with `percentiles` and `values`. A released client port rests for two minutes. The command stops with an error if a client runs out of ports. DHCP fixes the client port, so its clients take turns, and a profile needs more clients than DHCP flows in two minutes.
 
+## Lossy networks
+
+Without further settings every packet arrives in order. `paths` in a profile, or `path` in a script, puts a network between the hosts of a TCP connection. Both sides then react to it as real TCP endpoints: they notice losses, send again, shrink and grow their windows, and wait for slow readers. [flows-loss.json](Examples/flows-loss.json) mixes 15 kinds of network, and [flows-loss-script.json](Examples/flows-loss-script.json) places single faults.
+
+| Field | Meaning |
+| --- | --- |
+| `lossPercent`, `lossRun` | Share of lost packets, and how many are lost in a row on average |
+| `duplicatePercent`, `reorderPercent`, `reorderMicroseconds` | Packets that arrive twice or late |
+| `kilobitsPerSecond`, `queuePackets` | The slowest link and its queue. A full queue loses packets |
+| `capture` | `client`, `middle` or `server`. Packets lost before this point are not in the capture |
+| `captureLossPercent` | Packets that arrive although the capture lacks them |
+| `receiveBuffer`, `readKilobitsPerSecond` | A slow reader, which closes the window |
+| `congestion` | `cubic` (RFC 9438) or `reno` (RFC 5681) |
+| `selectiveAcknowledgment`, `timestamps`, `windowScale`, `ecn`, `fastOpen`, `segmentSize` | TCP options and features |
+| `closing` | `normal`, `half` or `simultaneous` |
+| `windowProbe`, `keepAliveMicroseconds` | Probes of a closed window and of a quiet connection |
+| `faults` | Only in scripts: `lose`, `duplicate`, `delay`, `mark`, `miss` or `cut` one packet, counted per side from zero |
+
+`faults` differ from `edits`. After a fault, the connection continues as real hosts would continue it. An edit changes a finished packet, and nobody reacts.
+
+The truth record of such a connection has a `path` with the view of a monitor, up to the close: `streamBytes` counts different payload bytes, `repeatedBytes` and `repeatedPackets` those captured before, `latePackets` new bytes from before the highest captured one, and `missingBytes` those that the capture lacks. A connection with missing bytes still lists all its transactions, although a monitor may not see them.
+
+TCP has its own list of 46 behaviours. The profile and the script together generate 35 (76.1%): options, handshake and FIN retries, delayed, duplicate and selective acknowledgments, six kinds of retransmission, limited transmit, closed windows, probes, congestion marks and unusual closes. Not generated are multipath TCP, TCP-AO, the user timeout, simultaneous opens, challenge acknowledgments, repacketized segments, undone reductions, path MTU discovery, old duplicates, accurate ECN and urgent data.
+
+Paths have limits:
+
+- They apply to TCP. Datagrams, connections with linked ones such as FTP, and the linked ones themselves use the ideal network.
+- A path never loses more than three copies of one segment by chance, so every connection completes. Only `cut` ends one early.
+- Random capture loss spares SYN, FIN and RST.
+
 ## Scripted connections
 
 A script describes connections exactly. See [flows-script.json](Examples/flows-script.json).
@@ -121,7 +151,7 @@ List the packet numbers for edits with
 "$bench" flows --script Examples/flows-script.json --packets
 ```
 
-Edits do not make the other side react. A dropped segment stays lost unless you also script its retransmission.
+Edits do not make the other side react. A dropped segment stays lost unless you also script its retransmission. Use the `faults` of a `path` for a loss with its consequences.
 
 ## Expected records
 
@@ -129,7 +159,7 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 ```sh
 python3 -m venv /tmp/spb-check
@@ -175,7 +205,7 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 
 ## Limits
 
-- TCP is orderly. There is no loss, congestion control or window limit unless a script edits packets.
+- Only TCP connections with a `path` lose packets or react to congestion.
 - A flow has one client and one server. There is no multicast or broadcast, and IPv6 datagrams are never fragmented.
 - Flows are independent, apart from DNS over TCP after a truncated answer. A web request does not follow its DNS lookup.
 - Host roles, daily cycles and measured distributions are not modelled.
@@ -191,7 +221,7 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 26 | HTTP/2, QUIC and HTTP/3 | Done |
 | 27 | Databases: Redis, MySQL, PostgreSQL | Done |
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Done |
-| 29 | TCP loss, retransmission and congestion | Planned |
+| 29 | TCP loss, retransmission and congestion | Done |
 | 30 | IPFIX and NetFlow records | Planned |
 | 31 | Calibration with public flow data, host roles and linked flows | Planned |
 | 32 | Labelled anomalies for offline tests | Planned |

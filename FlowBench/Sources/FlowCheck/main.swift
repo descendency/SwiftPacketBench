@@ -36,7 +36,7 @@ struct GeneratedPackets: AsyncSequence, AsyncIteratorProtocol, Sendable {
 
 struct Report: Encodable {
   let workers: Int
-  let flows, editedFlows, packets: Int
+  let flows, editedFlows, partialFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
   /// Known shortcomings of SwiftFlow, with the number of transactions.
@@ -137,6 +137,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
     reports.append(
       Report(
         workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
+        partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
         edited: verifier.edited, gaps: verifier.gaps,
         seconds: seconds, peakMemoryMiB: peak))

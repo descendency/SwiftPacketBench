@@ -31,7 +31,8 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   /// The part of the totals that follows the close, such as the last acknowledgment.
   public var clientAfterClose = Totals()
   public var serverAfterClose = Totals()
-  public let ending: Conversation.Ending
+  /// How the connection really ended. A path that is cut leaves it open.
+  public var ending: Conversation.Ending
   public let transactions: [ExpectedTransaction]
   public let behaviours: [String]
   /// The protocol model, if one wrote the messages.
@@ -39,6 +40,8 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   /// Lines of a key log file that decrypt the connection. TLS follows the NSS format and SSH the
   /// format of Wireshark.
   public let keyLog: [String]?
+  /// The effect of a simulated network path.
+  public var path: ExpectedPath?
 }
 
 struct FlowTally {
@@ -46,7 +49,12 @@ struct FlowTally {
   private var clientFIN = false
   private var serverFIN = false
 
-  init(_ flow: ExpectedFlow) { self.flow = flow }
+  private var path: PathTally?
+
+  init(_ flow: ExpectedFlow, path: PathTally? = nil) {
+    self.flow = flow
+    self.path = path
+  }
 
   mutating func note(_ step: PacketStep, flags: Flags, payload: Int, frame: Int, packets: Int) {
     func add(_ totals: inout ExpectedFlow.Totals) {
@@ -62,9 +70,22 @@ struct FlowTally {
       return
     }
     guard flow.transport == .tcp else { return }
+    path?.note(step)
     if flags.contains(.fin) {
       if step.fromServer { serverFIN = true } else { clientFIN = true }
     }
     if flags.contains(.rst) || (clientFIN && serverFIN) { flow.closeMicrosecond = step.time }
+  }
+
+  /// The record once the last packet is known.
+  func finished(_ packets: FlowPackets) -> ExpectedFlow {
+    var result = flow
+    guard let path else { return result }
+    result.path = path.finish(missed: packets.missed)
+    if packets.gaveUp, flow.closeMicrosecond == nil, flow.ending.connects {
+      result.ending = .abandoned
+      result.path?.stoppedEarly = true
+    }
+    return result
   }
 }

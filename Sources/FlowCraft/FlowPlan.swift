@@ -97,10 +97,14 @@ struct FlowPlan: Sequence, IteratorProtocol {
       builder.conversation.ending = ending
     }
     builder.conversation.serverPort = service.profile.port ?? service.model.port
-    let flow = ReadyFlow(
+    var flow = ReadyFlow(
       name: service.profile.name, start: clock, client: client, server: server, clientPort: 0,
       roundTrip: roundTrip, conversation: builder.conversation, clientSequence: clientSequence,
       serverSequence: serverSequence, clientIndex: clientIndex)
+    if let paths = profile.paths, flow.conversation.transport == .tcp, builder.followUps.isEmpty {
+      flow.path = paths[Self.pick(paths.map { $0.weight ?? 1 }, &builder.rng)]
+      flow.pathSeed = builder.rng.next()
+    }
     defer { id += 1 }
     return Planned(
       service: index, flow: flow,

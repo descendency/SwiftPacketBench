@@ -115,7 +115,7 @@ struct FrameWriter {
   /// Replaces `frame` with a complete packet.
   mutating func write(
     _ content: Content?, from start: Int, count: Int, seq: UInt32, ack: UInt32, flags: Flags,
-    change: FrameChange?, to frame: inout [UInt8]
+    change: FrameChange?, wire: Wire? = nil, to frame: inout [UInt8]
   ) throws {
     frame.removeAll(keepingCapacity: true)
     frame += header
@@ -125,9 +125,12 @@ struct FrameWriter {
       Self.put(seq &+ (change?.sequenceOffset ?? 0), &frame, transport + 4)
       Self.put(ack &+ (change?.acknowledgmentOffset ?? 0), &frame, transport + 8)
       frame[transport + 13] = change?.flags ?? flags.rawValue
-      Self.put(change?.window ?? 65535, &frame, transport + 14)
+      Self.put(change?.window ?? wire?.window ?? 65535, &frame, transport + 14)
       frame[transport + 12] = 5 << 4
-      if flags.contains(.syn) {
+      if let wire {
+        frame[transport + 12] = UInt8(5 + wire.options.count / 4) << 4
+        frame += wire.options
+      } else if flags.contains(.syn) {
         frame[transport + 12] = 8 << 4
         var options = Self.synOptions
         Self.put(UInt16(segmentSize), &options, 2)
@@ -151,11 +154,13 @@ struct FrameWriter {
     Self.put(check, &frame, at)
     if v6 {
       Self.put(length, &frame, ip + 4)
+      if let wire { frame[ip + 1] = wire.ecn << 4 }
       if let ttl = change?.ttl { frame[ip + 7] = ttl }
     } else {
       Self.put(length + 20, &frame, ip + 2)
-      Self.put(identifier, &frame, ip + 4)
+      Self.put(wire?.identifier ?? identifier, &frame, ip + 4)
       identifier &+= 1
+      if let wire { frame[ip + 1] = wire.ecn }
       if let ttl = change?.ttl { frame[ip + 8] = ttl }
       sealIP(&frame, bad: change?.badNetworkChecksum == true)
     }

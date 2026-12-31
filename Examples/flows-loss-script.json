@@ -1,0 +1,833 @@
+{
+  "connections": [
+    {
+      "name": "lost SYN",
+      "startMicrosecond": 0,
+      "client": "10.4.0.1",
+      "clientPort": 40000,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 0
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "lost SYN and SYN-ACK",
+      "startMicrosecond": 3000000,
+      "client": "10.4.0.1",
+      "clientPort": 40001,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "capture": "server",
+        "timestamps": true,
+        "faults": [
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 0
+          },
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 0
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "fast retransmission",
+      "startMicrosecond": 6000000,
+      "client": "10.4.0.1",
+      "clientPort": 40002,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 4
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "fast retransmission seen from the server",
+      "startMicrosecond": 9000000,
+      "client": "10.4.0.1",
+      "clientPort": 40003,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "capture": "server",
+        "faults": [
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 4
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "the retransmission is lost too",
+      "startMicrosecond": 12000000,
+      "client": "10.4.0.1",
+      "clientPort": 40004,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "selectiveAcknowledgment": false,
+        "congestion": "reno",
+        "faults": [
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 4
+          },
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 15
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "lost end",
+      "startMicrosecond": 15000000,
+      "client": "10.4.0.1",
+      "clientPort": 40005,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "capture": "server",
+        "faults": [
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 22
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "lost request three times",
+      "startMicrosecond": 18000000,
+      "client": "10.4.0.1",
+      "clientPort": 40006,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 2
+          },
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 3
+          },
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 4
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "late packet",
+      "startMicrosecond": 21000000,
+      "client": "10.4.0.1",
+      "clientPort": 40007,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "delay",
+            "from": "server",
+            "packet": 4,
+            "microseconds": 3000
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "needless retransmission",
+      "startMicrosecond": 24000000,
+      "client": "10.4.0.1",
+      "clientPort": 40008,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "delay",
+            "from": "server",
+            "packet": 4,
+            "microseconds": 60000
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "sequence numbers wrap",
+      "startMicrosecond": 27000000,
+      "client": "10.4.0.1",
+      "clientPort": 40009,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "server",
+            "packet": 4
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ],
+      "serverSequence": 4294960000,
+      "clientSequence": 4294967290
+    },
+    {
+      "name": "lost FIN",
+      "startMicrosecond": 30000000,
+      "client": "10.4.0.1",
+      "clientPort": 40010,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 3
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "congestion mark",
+      "startMicrosecond": 33000000,
+      "client": "10.4.0.1",
+      "clientPort": 40011,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 120000\r\n\r\n",
+          "fill": 120000
+        }
+      ],
+      "path": {
+        "ecn": true,
+        "faults": [
+          {
+            "action": "mark",
+            "from": "server",
+            "packet": 8
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "the capture misses a segment",
+      "startMicrosecond": 36000000,
+      "client": "10.4.0.1",
+      "clientPort": 40012,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "miss",
+            "from": "server",
+            "packet": 6
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "the network goes away",
+      "startMicrosecond": 39000000,
+      "client": "10.4.0.1",
+      "clientPort": 40013,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 30000\r\n\r\n",
+          "fill": 30000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "cut",
+            "from": "server",
+            "packet": 6
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "both sides close",
+      "startMicrosecond": 42000000,
+      "client": "10.4.0.1",
+      "clientPort": 40014,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "closing": "simultaneous"
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "the client closes early",
+      "startMicrosecond": 45000000,
+      "client": "10.4.0.1",
+      "clientPort": 40015,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 90000\r\n\r\n",
+          "fill": 90000
+        }
+      ],
+      "path": {
+        "closing": "half"
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "request in the SYN",
+      "startMicrosecond": 48000000,
+      "client": "10.4.0.1",
+      "clientPort": 40016,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "fastOpen": true
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "full receiver",
+      "startMicrosecond": 51000000,
+      "client": "10.4.0.1",
+      "clientPort": 40017,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\n",
+          "fill": 20000
+        }
+      ],
+      "path": {
+        "receiveBuffer": 8192,
+        "readKilobitsPerSecond": 40
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "full receiver with byte probes",
+      "startMicrosecond": 54000000,
+      "client": "10.4.0.1",
+      "clientPort": 40018,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 20000\r\n\r\n",
+          "fill": 20000
+        }
+      ],
+      "path": {
+        "receiveBuffer": 8192,
+        "readKilobitsPerSecond": 40,
+        "windowProbe": "byte"
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "lost last acknowledgment",
+      "startMicrosecond": 60000000,
+      "client": "10.4.0.1",
+      "clientPort": 40020,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "lose",
+            "from": "client",
+            "packet": 4
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "packet arrives twice",
+      "startMicrosecond": 63000000,
+      "client": "10.4.0.1",
+      "clientPort": 40021,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n",
+          "fill": 9000
+        }
+      ],
+      "path": {
+        "faults": [
+          {
+            "action": "duplicate",
+            "from": "server",
+            "packet": 3,
+            "microseconds": 40
+          }
+        ]
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    },
+    {
+      "name": "quiet connection",
+      "startMicrosecond": 57000000,
+      "client": "10.4.0.1",
+      "clientPort": 40019,
+      "server": "10.4.1.1",
+      "serverPort": 8080,
+      "roundTripMicroseconds": 20000,
+      "messages": [
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n"
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        },
+        {
+          "from": "client",
+          "text": "GET /report HTTP/1.1\r\nHost: files.example\r\n\r\n",
+          "pauseMicroseconds": 3000000
+        },
+        {
+          "from": "server",
+          "text": "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
+          "fill": 500
+        }
+      ],
+      "path": {
+        "keepAliveMicroseconds": 1000000
+      },
+      "transactions": [
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        },
+        {
+          "kind": "http",
+          "request": "GET /report",
+          "response": "200 OK",
+          "outcome": "ok"
+        }
+      ]
+    }
+  ]
+}

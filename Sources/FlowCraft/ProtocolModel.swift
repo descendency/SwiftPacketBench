@@ -205,7 +205,10 @@ public struct BehaviourCoverage: Sendable {
 
   public var rows: [Row] {
     flows.keys.sorted().map { name in
-      let known = (try? ProtocolCatalog.model(name).behaviours.map(\.name)) ?? []
+      let known =
+        name == NetworkPath.coverageName
+        ? NetworkPath.behaviours.map(\.name)
+        : (try? ProtocolCatalog.model(name).behaviours.map(\.name)) ?? []
       let missing = known.filter { seen[name]?[$0] == nil }
       let covered = known.count - missing.count
       return Row(

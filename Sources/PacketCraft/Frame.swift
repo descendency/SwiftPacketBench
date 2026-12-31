@@ -49,6 +49,9 @@ public struct Flags: OptionSet, Sendable {
   public static let rst = Self(rawValue: 4)
   public static let psh = Self(rawValue: 8)
   public static let ack = Self(rawValue: 16)
+  public static let urg = Self(rawValue: 32)
+  public static let ece = Self(rawValue: 64)
+  public static let cwr = Self(rawValue: 128)
 }
 
 public enum Segment: Sendable {
