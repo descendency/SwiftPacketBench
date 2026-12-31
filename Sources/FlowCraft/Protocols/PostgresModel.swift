@@ -245,6 +245,7 @@ struct PostgresModel: ProtocolModel {
       put(
         false, "B", Self.zero(portal) + Self.zero(name) + format + be(UInt16(values.count))
           + values.flatMap { be(UInt32($0.count)) + $0 } + format, "Bind")
+      if binary { out.cover("format.binary") }
     }
     mutating func execute(_ limit: Int = 0, portal: String = "") { put(false, "E", Self.zero(portal) + be(UInt32(limit)), "Execute") }
     mutating func describe(statement: String) { put(false, "D", Array("S".utf8) + Self.zero(statement), "Describe") }

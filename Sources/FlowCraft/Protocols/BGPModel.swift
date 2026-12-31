@@ -461,7 +461,7 @@ struct BGPModel: ProtocolModel {
     route("only-to-customer", 3) { $0.base(false) + [(0xc0, 35, be(UInt32(65001)))] },
     route("unknown-attribute", 2) { $0.base(false) + [(0xc0, 250, [1, 2, 3])] },
     route("encapsulation", 3) {
-      $0.base(false) + [(0xc0, 23, [0, 8, 0, 14, 6, 10] + be(UInt32(0)) + [0, 1, 10, 255, 0, 1])]
+      $0.base(false) + [(0xc0, 23, [0, 8, 0, 12, 6, 10] + be(UInt32(0)) + [0, 1, 10, 255, 0, 1])]
     },
     family(.v6, 60, hop: near) { _ in (0..<9).map { Peers.prefix([0x20, 1, 0xd, 0xb8, 0, $0, 0, 0], 48) } },
     family(Family(name: "ipv4-multicast", afi: 1, safi: 2), 2, hop: [10, 255, 0, 2]) { _ in

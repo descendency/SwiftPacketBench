@@ -2,229 +2,9 @@ import FlowCraft
 import Foundation
 import SwiftPacket
 
-/// The `coverage` subcommand: how much of the generated traffic SwiftPacket decodes.
-///
-/// For the groups in ``measured``, it decodes every flow and compares the behaviours that the typed
-/// values show with those in the flow's truth record. ``DecodeRatings`` covers the rest.
-struct DecodeCoverage {
-  private let capture, truth: URL
-  private var json = false
-
-  init(_ arguments: [String]) throws {
-    var paths = [URL]()
-    for argument in arguments {
-      if argument == "--json" { json = true; continue }
-      guard !argument.hasPrefix("--") else { throw UsageError("Unknown coverage option \(argument)") }
-      paths.append(URL(fileURLWithPath: argument))
-    }
-    guard paths.count == 2 else { throw UsageError("coverage needs a capture and its truth file") }
-    (capture, truth) = (paths[0], paths[1])
-  }
-
-  func run() throws -> String {
-    let report = try Self.report(CaptureFileReader(contentsOf: capture), Self.records(truth))
-    return json ? try jsonString(report) : report.text
-  }
-
-  static func records(_ url: URL) throws -> [ExpectedFlow] {
-    let decoder = JSONDecoder()
-    return try Data(contentsOf: url, options: .mappedIfSafe).split(separator: 10).map {
-      try decoder.decode(ExpectedFlow.self, from: Data($0))
-    }
-  }
-
-  // MARK: Report
-
-  struct Report: Codable, Equatable {
-    struct Row: Codable, Equatable {
-      let name: String
-      var flows = 0
-      /// Behaviours in the truth file, without those that are not about decoding.
-      var behaviours = 0
-      var typed = 0
-      /// Isolated, but left as bytes or text.
-      var raw = 0
-      /// Behaviours whose result comes from decoding the capture.
-      var measured = 0
-      /// Measured behaviours that some flow has and its decoded values do not show, or the reverse.
-      var differences: [String] = []
-      var missing: [String] = []
-    }
-    let rows: [Row]
-    var behaviours: Int { rows.reduce(0) { $0 + $1.behaviours } }
-    var typed: Int { rows.reduce(0) { $0 + $1.typed } }
-    var raw: Int { rows.reduce(0) { $0 + $1.raw } }
-
-    var text: String {
-      func percent(_ part: Int, _ whole: Int) -> String {
-        String(format: "%5.1f%%", whole == 0 ? 0 : Double(part) * 100 / Double(whole))
-      }
-      func line(_ name: String, _ total: Int, _ typed: Int, _ raw: Int, _ measured: Int) -> String {
-        name.padding(toLength: 13, withPad: " ", startingAt: 0)
-          + " \(percent(typed, total)) typed  \(percent(typed + raw, total)) with raw  \(typed) of \(total)"
-          + (measured == 0 ? "" : ", \(measured) measured")
-      }
-      var lines = rows.map { line($0.name, $0.behaviours, $0.typed, $0.raw, $0.measured) }
-      lines.append(line("total", behaviours, typed, raw, rows.reduce(0) { $0 + $1.measured }))
-      for row in rows where !row.differences.isEmpty {
-        lines.append("\(row.name) differs from the truth file: \(row.differences.joined(separator: ", "))")
-      }
-      return lines.joined(separator: "\n")
-    }
-  }
-
-  static func report(_ capture: CaptureFileReader, _ records: [ExpectedFlow]) throws -> Report {
-    let traffic = try Traffic(capture, records)
-    var rows: [String: Report.Row] = [:]
-    var claimed: [String: Set<String>] = [:]
-    var wrong: [String: Set<String>] = [:]
-    for (index, record) in records.enumerated() {
-      guard let name = record.protocol, !record.behaviours.isEmpty else { continue }
-      rows[name, default: .init(name: name)].flows += 1
-      claimed[name, default: []].formUnion(record.behaviours)
-      guard let measured = measured[name] else { continue }
-      let truth = Set(record.behaviours.filter { measured.covers($0) })
-      let shown = measured.observe(traffic.flows[index], record).filter { measured.covers($0) }
-      for behaviour in truth.subtracting(shown) { wrong[name, default: []].insert("\(behaviour) not shown") }
-      for behaviour in shown.subtracting(truth) { wrong[name, default: []].insert("\(behaviour) not expected") }
-    }
-    for (name, behaviours) in claimed {
-      var row = rows[name]!
-      row.differences = wrong[name, default: []].sorted()
-      for behaviour in behaviours.sorted() {
-        let rating: DecodeRatings.Rating
-        if let measured = measured[name], measured.covers(behaviour) {
-          row.measured += 1
-          let failed = wrong[name]?.contains("\(behaviour) not shown") == true
-          rating = failed ? .missing : .typed
-        } else {
-          rating = DecodeRatings.rating(behaviour, of: name)
-        }
-        if rating == .notDecoding { continue }
-        row.behaviours += 1
-        if rating == .typed { row.typed += 1 }
-        if rating == .raw { row.raw += 1 }
-        if rating == .missing { row.missing.append(behaviour) }
-      }
-      rows[name] = row
-    }
-    return Report(rows: rows.values.sorted { $0.name < $1.name })
-  }
-
-  // MARK: Traffic
-
-  /// What both sides of one flow sent.
-  struct Flow {
-    /// The layer above UDP in each datagram, in order.
-    var datagrams: [(fromServer: Bool, layer: any Layer)] = []
-    /// TCP bytes in sequence order, without repeated ones.
-    var client = Data()
-    var server = Data()
-  }
-
-  private struct Traffic {
-    var flows: [Flow]
-
-    private struct Segments {
-      var start: UInt32?
-      var parts: [(sequence: UInt32, bytes: Data)] = []
-
-      func joined() -> Data {
-        guard let start else { return Data() }
-        var stream = Data()
-        let ordered = parts.map { (Int(Int32(bitPattern: $0.sequence &- start)), $0.bytes) }.sorted { $0.0 < $1.0 }
-        for (offset, bytes) in ordered {
-          guard offset >= 0, offset <= stream.count else { break }
-          stream += bytes.dropFirst(stream.count - offset)
-        }
-        return stream
-      }
-    }
-
-    private struct Key: Hashable {
-      let client, server: String
-      let clientPort, serverPort: UInt16
-      let tcp: Bool
-    }
-
-    init(_ capture: CaptureFileReader, _ records: [ExpectedFlow]) throws {
-      func address(_ text: String) -> String { IPv6Address(string: text)?.description ?? text }
-      flows = Array(repeating: Flow(), count: records.count)
-      var byKey: [Key: [Int]] = [:]
-      for (index, record) in records.enumerated() where record.protocol.map({ measured[$0] != nil }) == true {
-        let key = Key(
-          client: address(record.client), server: address(record.server), clientPort: record.clientPort,
-          serverPort: record.serverPort, tcp: record.transport == .tcp)
-        byKey[key, default: []].append(index)
-      }
-      for key in byKey.keys {
-        byKey[key]!.sort { records[$0].firstMicrosecond < records[$1].firstMicrosecond }
-      }
-
-      var segments = Array(repeating: (Segments(), Segments()), count: records.count)
-      for captured in capture.parsedPackets {
-        let packet = captured.decoded(using: .standard)
-        let source, destination: String
-        if let ip = packet.layer(IPv4.self) {
-          (source, destination) = (ip.sourceAddress.description, ip.destinationAddress.description)
-        } else if let ip = packet.layer(IPv6.self) {
-          (source, destination) = (ip.sourceAddress.description, ip.destinationAddress.description)
-        } else {
-          continue
-        }
-        let (tcp, udp) = (packet.layer(TCP.self), packet.layer(UDP.self))
-        guard let from = tcp?.sourcePort ?? udp?.sourcePort, let to = tcp?.destinationPort ?? udp?.destinationPort
-        else { continue }
-        // Truth records count from the start of the traffic.
-        let time = UInt64(max(0, captured.info.timestampNanoseconds / 1000 - Int64(FlowCapture.epochSeconds) * 1_000_000))
-        // Ports are used again after a rest, so the latest flow that has begun is the right one.
-        func flow(_ client: String, _ clientPort: UInt16, _ server: String, _ serverPort: UInt16) -> Int? {
-          let key = Key(
-            client: client, server: server, clientPort: clientPort, serverPort: serverPort, tcp: tcp != nil)
-          return byKey[key]?.last { records[$0].firstMicrosecond <= time }
-        }
-        let fromServer: Bool
-        let index: Int
-        if let found = flow(source, from, destination, to) {
-          (index, fromServer) = (found, false)
-        } else if let found = flow(destination, to, source, from) {
-          (index, fromServer) = (found, true)
-        } else {
-          continue
-        }
-        if let tcp {
-          func add(_ side: inout Segments) {
-            if tcp.flags.contains(.syn) { side.start = tcp.sequenceNumber &+ 1 }
-            if !tcp.payload.isEmpty { side.parts.append((tcp.sequenceNumber, tcp.payload)) }
-          }
-          if fromServer { add(&segments[index].1) } else { add(&segments[index].0) }
-        } else if let position = packet.layers.firstIndex(where: { $0 is UDP }), position + 1 < packet.layers.count {
-          flows[index].datagrams.append((fromServer, packet.layers[position + 1]))
-        }
-      }
-      for index in flows.indices where !segments[index].0.parts.isEmpty || !segments[index].1.parts.isEmpty {
-        flows[index].client = segments[index].0.joined()
-        flows[index].server = segments[index].1.joined()
-      }
-    }
-  }
-
-  // MARK: Checks
-
-  struct Check: Sendable {
-    /// Behaviours that the check decides, each a full name or a group.
-    let scope: Set<String>
-    /// Members of a group in `scope` that the decoded values do not show.
-    var except: Set<String> = []
-    let observe: @Sendable (Flow, ExpectedFlow) -> Set<String>
-
-    func covers(_ behaviour: String) -> Bool {
-      !except.contains(behaviour)
-        && (scope.contains(behaviour) || scope.contains(String(behaviour.prefix { $0 != "." })))
-    }
-  }
-
-  static let measured: [String: Check] = [
+extension DecodeCoverage {
+  /// Checks for the services that keep a network running, and for calls.
+  static let infrastructure: [String: Check] = [
     "coap": Check(
       scope: [
         "type", "method", "code", "option", "format", "token", "observe", "response", "discovery", "block",
@@ -247,10 +27,10 @@ struct DecodeCoverage {
         })
       }),
     "syslog": Check(
-      scope: ["facility", "severity", "message.long"],
+      scope: syslogParts.union(["facility", "severity", "message.long"]),
       observe: { flow, _ in syslog(flow.datagrams.compactMap { $0.layer as? Syslog }) }),
     "syslog-tcp": Check(
-      scope: ["facility", "severity", "message.long", "framing"],
+      scope: syslogParts.union(["facility", "severity", "message.long", "framing"]),
       observe: { flow, _ in
         var framings = Set<String>()
         let messages = layers(flow.client) { bytes in
@@ -278,16 +58,6 @@ struct DecodeCoverage {
       scope: ["message", "error", "etype"],
       observe: { flow, _ in kerberos(flow.datagrams.compactMap { ($0.layer as? Kerberos)?.message }) }),
   ]
-
-  /// Everything that `next` finds in a stream, up to what it cannot read.
-  private static func layers(_ stream: Data, _ next: (Data) -> (any Layer, Int)?) -> [any Layer] {
-    var (found, rest) = ([any Layer](), stream)
-    while !rest.isEmpty, let (layer, count) = next(rest), count > 0 {
-      found.append(layer)
-      rest = rest.dropFirst(count)
-    }
-    return found
-  }
 
   private static func coap(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
     let formats: [UInt16: String] = [
@@ -345,10 +115,7 @@ struct DecodeCoverage {
 
   private static func tacacs(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
     let prefix = "TACACS_SECRET "
-    let secret = record.keyLog?.first { $0.hasPrefix(prefix) }.map { line in
-      let digits = Array(line.dropFirst(prefix.count))
-      return Data(stride(from: 0, to: digits.count - 1, by: 2).compactMap { UInt8(String(digits[$0...($0 + 1)]), radix: 16) })
-    }
+    let secret = record.keyLog?.first { $0.hasPrefix(prefix) }.map { bytes(hex: $0.dropFirst(prefix.count)) }
     typealias Message = TACACSPlusMessage
     let status: [Message.AuthenticationReply.Status: String] = [
       .pass: "pass", .fail: "fail", .getData: "getdata", .getUser: "getuser", .getPassword: "getpass",
@@ -447,8 +214,42 @@ struct DecodeCoverage {
       if let facility = message.facility { shown.insert("facility.\(facilities[Int(facility)])") }
       if let severity = message.severity { shown.insert("severity.\(severities[Int(severity)])") }
       if message.layerContents.count > 1024 { shown.insert("message.long") }
+      note(message.contents, &shown)
     }
     return shown
+  }
+
+  private static let syslogParts: Set<String> = ["format", "header", "time", "text", "data", "tag", "content"]
+
+  private static func note(_ parts: SyslogContents, _ shown: inout Set<String>) {
+    switch parts.format {
+    case .bare: shown.insert("format.no-header")
+    case .bsd:
+      shown.formUnion(["format.bsd", parts.processID == nil ? "tag.plain" : "tag.pid"])
+      if parts.time?.year != nil { shown.insert("time.year") }
+    case .ietf:
+      shown.formUnion(["format.ietf", parts.time?.offset == 0 ? "time.utc" : "time.offset"])
+      if parts.time?.fraction != nil { shown.insert("time.fraction") }
+      if parts.messageID == nil { shown.insert("header.nil") }
+      if parts.isMarkedUTF8 { shown.insert("text.utf-8") }
+      if parts.text == nil { shown.insert("text.none") }
+      if parts.structuredData.isEmpty { shown.insert("data.none") }
+      if parts.structuredData.count > 1 { shown.insert("data.several") }
+      for element in parts.structuredData {
+        shown.insert("data.\(element.id.contains("@") ? "private" : element.id)")
+        if element.parameters.contains(where: { $0.value.contains { "\"\\]".contains($0) } }) {
+          shown.insert("data.escaped")
+        }
+      }
+    }
+    switch parts.body {
+    case .text: break
+    case .cef(_, _, _, _, _, _, let fields): shown.insert(fields.isEmpty ? "content.unread" : "content.cef")
+    case .leef(_, _, _, _, let fields): shown.insert(fields.isEmpty ? "content.unread" : "content.leef")
+    case .json: shown.insert("content.json")
+    case .keyValues: shown.insert("content.key-value")
+    case .cisco: shown.insert("content.cisco")
+    }
   }
 
   private static func kerberos(_ messages: [KerberosMessage]) -> Set<String> {

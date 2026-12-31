@@ -843,10 +843,12 @@ class Postgres:
         elif mark == "B":
             zero(reader)
             name = zero(reader)
-            reader.take(2 * reader.number(2))
+            formats = bytes(reader.take(2 * reader.number(2)))
             for _ in range(reader.number(2)):
                 reader.vector(4)
-            reader.take(2 * reader.number(2))
+            formats += bytes(reader.take(2 * reader.number(2)))
+            if any(formats):
+                self.seen.add("format.binary")
             self.waiting.append(("B", name))
         elif mark in "DC":
             need(reader.number(1) in b"SP", "an unknown object")

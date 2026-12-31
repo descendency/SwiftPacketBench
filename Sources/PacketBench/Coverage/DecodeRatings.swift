@@ -22,12 +22,6 @@ enum DecodeRatings {
 
   private static let source: [String: [(Rating, String)]] = [
     "bgp": [
-      (.typed,
-        "message.KEEPALIVE"),
-      (.raw,
-        "message"),
-      (.missing,
-        "message.extended"),
       (.notDecoding,
         "session"),
     ],
@@ -36,12 +30,6 @@ enum DecodeRatings {
         "message"),
     ],
     "dhcp": [
-      (.typed,
-        "message boot flag path state query relay.several-hops option.host-name option.lease-time "
-        + "option.requested-address option.server-identifier option.parameter-list option.vendor-class "
-        + "option.message-type option.split option.boot-file"),
-      (.raw,
-        "query.client-identifier option"),
       (.notDecoding,
         "exchange"),
     ],
@@ -110,28 +98,10 @@ enum DecodeRatings {
         "session"),
     ],
     "modbus": [
-      (.typed,
-        "session.gateway"),
-      (.raw,
-        "function exception"),
-      (.notDecoding,
-        "session"),
-    ],
-    "mysql": [
-      (.typed,
-        "login.mysql_native_password login.caching_sha2_password session.tls"),
-      (.missing,
-        "session.compressed session.eof session.no-eof"),
       (.notDecoding,
         "session"),
     ],
     "ntp": [
-      (.typed,
-        "client control.fragments leap mode private.error stratum version"),
-      (.raw,
-        "control control-error kiss private source"),
-      (.missing,
-        "control.authenticated"),
       (.notDecoding,
         "poll"),
     ],
@@ -142,17 +112,6 @@ enum DecodeRatings {
         "auth code list uidl"),
       (.notDecoding,
         "mailbox message quit session"),
-    ],
-    "postgres": [
-      (.typed,
-        "error login message.Query message.Parse message.Authentication message.ErrorResponse "
-        + "message.StartupMessage message.SSLRequest query.several session.tls"),
-      (.raw,
-        "message sql state"),
-      (.missing,
-        "message.CancelRequest message.GSSENCRequest session.cancelled session.gss-declined"),
-      (.notDecoding,
-        "query session"),
     ],
     "quic": [
       (.typed,
