@@ -227,6 +227,54 @@
         }
       ],
       "variety": "sweep"
+    },
+    {
+      "name": "http2",
+      "protocol": "http2",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "h2",
+      "protocol": "h2",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "quic",
+      "protocol": "quic",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
     }
   ]
 }

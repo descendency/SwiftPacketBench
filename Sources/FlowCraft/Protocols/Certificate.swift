@@ -3,7 +3,7 @@ import PacketCraft
 
 /// An X.509 version 3 certificate with a valid layout. Its signature proves nothing.
 struct Certificate {
-  enum Key: Sendable { case rsa(Int), p256, p384, ed25519 }
+  enum Key: Equatable, Sendable { case rsa(Int), p256, p384, ed25519 }
   enum Name { case dns(String), address([UInt8]) }
 
   var subject: String

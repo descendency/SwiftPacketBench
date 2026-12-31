@@ -165,13 +165,18 @@ final class Verifier: @unchecked Sendable {
         let twin = left.remove(at: place)
         if twin.status.rawValue != item.outcome.rawValue {
           let gap =
-            item.kind == "tls"
+            item.kind == "quic"
+            ? "quic: a refused handshake is reported as ok"
+            : item.kind == "tls"
             ? "tls: a certificate that the client rejects is reported as ok"
             : "ftp: a transfer that fails after its first reply is reported as ok"
           gaps[gap, default: 0] += 1
         }
+        // It takes a HelloRetryRequest for the answer, and then finds no suite in it.
+        let isRetried = item.kind == "quic" && item.outcome == .ok && twin.response != item.response
+        if isRetried { gaps["quic: cipher and ja3s are missing after a HelloRetryRequest", default: 0] += 1 }
         for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key })
-        where name != "preliminary" {
+        where name != "preliminary" && !(isRetried && ["cipher", "ja3s"].contains(name)) {
           let seen = Self.field(name, of: twin)
           if seen == nil, name.hasPrefix("host_key") {
             gaps["\(item.kind): \(name) is missing", default: 0] += 1
@@ -227,7 +232,8 @@ final class Verifier: @unchecked Sendable {
     case "user":
       found.bufferText(["ldap": .ldapBindDN, "smb": .ntlmUser][found.type] ?? .ftpUser)
     case "domain": found.bufferText(.ntlmDomain)
-    case "host": found.bufferText(.ntlmWorkstation)
+    case "host": found.bufferText(found.type == "smb" ? .ntlmWorkstation : .httpHost)
+    case "user_agent": found.bufferText(.httpUserAgent)
     case "target": found.bufferText(.ntlmTargetName)
     case "command": found.bufferText(.smbCommand)
     case "status": found.bufferText(.smbStatus)
@@ -274,6 +280,12 @@ final class Verifier: @unchecked Sendable {
     // SwiftFlow reports a file transfer at its first reply, and not at its last.
     if wanted.kind == "ftp", let first = wanted.fields?["preliminary"], found.type == "ftp",
       found.query == wanted.request, found.response == first
+    {
+      return true
+    }
+    // It reports what the client offered, and not that the server refused it.
+    if wanted.kind == "quic", found.type == "quic", found.status == .ok, found.query == wanted.request,
+      wanted.outcome == .error || wanted.fields?["cipher"].map({ "\(found.response ?? ""), \($0)" }) == wanted.response
     {
       return true
     }
