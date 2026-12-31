@@ -12,14 +12,16 @@ raised an alert, and by which rules. Then each rule is shown with the alerts tha
 attacks, for harmless incidents and for the background, which has no label.
 
 One alert for an attack counts as noticed, whatever the rule says. Read the names before you trust
-the number. The second form runs SwiftBeat with its sample policy and rules over the examples. It
-also works out from the expected flows how often each counting rule of the policy must raise a
-notice, and fails if SwiftBeat gives another number.
+the number. The second form runs SwiftBeat over the examples, once with its sample policy and rules
+and once with those made for detection. For the sample it works out from the expected flows how
+often each counting rule must raise a notice. For detection it knows which rules must find each
+kind of incident. It fails if SwiftBeat gives another number, misses one, or alerts on anything else.
 """
 
 import argparse
 import bisect
 import collections
+import concurrent.futures
 import datetime
 import json
 import pathlib
@@ -30,6 +32,41 @@ import tempfile
 EPOCH = 1_700_000_000
 # An alert can wait until a detector has given up on an answer.
 GRACE = 60_000_000
+# The rules of SwiftBeat's detection policy that must find each kind. Every other alert is an error.
+DETECTED = {
+    "scan.syn": ["Scan::Port_Scan"], "scan.connect": ["Scan::Port_Scan"], "scan.fin": ["Scan::Port_Scan"],
+    "scan.null": ["Scan::Port_Scan"], "scan.xmas": ["Scan::Port_Scan"], "scan.udp": ["Scan::Port_Scan"],
+    "sweep.hosts": ["Scan::Address_Scan"],
+    # Every tenth name exists, which is a wrong password for another account.
+    "accounts.kerberos": ["Kerberos::User_Enumeration", "Login::Password_Spraying"],
+    "accounts.ldap": ["LDAP search for all service accounts", "LDAP search for administrators"],
+    "shares.list": ["SMB::Share_Enumeration"], "dns.zone-transfer": ["DNS::Zone_Transfer"],
+    "mail.addresses": ["SMTP::Address_Harvesting"], "password.guessing": ["Login::Password_Guessing"],
+    "password.spraying": ["Login::Password_Spraying"], "tickets.service": ["Kerberos::Weak_Service_Tickets"],
+    "tickets.login": ["Kerberos::Tickets_For_Many_Users"], "beacon.http": ["HTTP::Beacon"],
+    "beacon.tls": ["SSL::Beacon"], "beacon.dns": ["DNS::Beacon"], "tunnel.dns": ["DNS::Tunnel"],
+    "names.generated": ["DNS::Generated_Names"], "port.unusual": ["Protocol::Unusual_Port"],
+    # Three packets to closed ports before a login do not stand out.
+    "port.knocking": [],
+    "download.program": ["Files::Executable_Transfer"], "mining": ["Mining pool protocol"],
+    "upload.http": ["Exfiltration::Large_Upload"], "upload.tls": ["Exfiltration::Large_Upload"],
+    "upload.ftp": ["Exfiltration::Large_Upload"],
+    "upload.slices": ["Exfiltration::Large_Upload", "HTTP::Beacon"],
+    "flood.syn": ["DoS::Flood"], "flood.udp": ["DoS::Flood"], "flood.http": ["DoS::Failing_Server"],
+    "requests.slow": ["DoS::Slow_Requests"], "amplification.dns": ["DoS::Amplification"],
+    "amplification.ntp": ["DoS::Amplification"],
+    "web.attack": [
+        "SQL injection in a URI", "SQL injection in a request body", "Directory traversal in a URI",
+        "Script in a URI", "Shell command in a CGI request", "PHP code in a request body",
+        "JNDI lookup in a request header"],
+    "web.scan": ["Scanner sqlmap"], "web.wordlist": ["HTTP::Path_Guessing"],
+    "shares.program": ["Files::Executable_Transfer", "SMB::Program_On_Admin_Share"],
+    # Its times are those of a beacon. Only a list of known programs can tell.
+    "harmless.update-check": ["HTTP::Beacon"],
+}
+# Refused logins that SwiftFlow does not report, or cannot see.
+BY_SESSIONS = {"ssh": "SSH::Password_Guessing", "mysql": "Database::Password_Guessing",
+               "postgres": "Database::Password_Guessing"}
 Alert = collections.namedtuple("Alert", "time hosts rule")
 
 
@@ -168,12 +205,34 @@ def predict(flows):
     return counts
 
 
+def undetected(labels, flows, result):
+    """Where the alerts of the detection policy are not those of DETECTED."""
+    differences = {}
+    protocols = {flow["incident"]: flow.get("protocol") for flow in flows if "incident" in flow}
+    for item in result["incidents"]:
+        kind, number = item["kind"], item["incident"]
+        wanted = DETECTED.get(kind, [])
+        if kind == "password.guessing":
+            wanted = [BY_SESSIONS.get(protocols[number], *wanted)]
+        if sorted(item["rules"]) != sorted(wanted):
+            differences[f"{number} {kind}"] = f"{sorted(item['rules'])} in place of {sorted(wanted)}"
+    for part in ("backgroundAlerts", "unmatchedAlerts"):
+        if result[part]:
+            differences[part] = result[part]
+    return differences
+
+
+def save(program, path, arguments):
+    with open(path, "w") as file:
+        subprocess.run([program, *arguments], check=True, stdout=file, stderr=subprocess.DEVNULL)
+
+
 def swiftbeat(bench, program, source):
     root = pathlib.Path(__file__).resolve().parents[1] / "Examples"
     source = pathlib.Path(source)
     results = {}
-    with tempfile.TemporaryDirectory() as name:
-        folder = pathlib.Path(name)
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = pathlib.Path(temporary)
         for run, options in {
             "all": ["--incidents", root / "incidents-all.json"],
             "office": ["--incidents", root / "incidents-office.json", "--profile", root / "flows-roles.json",
@@ -183,20 +242,27 @@ def swiftbeat(bench, program, source):
                 folder / f"{run}.{end}" for end in ("pcap", "jsonl", "labels", "notices", "alerts"))
             subprocess.run([bench, "flows", *options, "--truth", truth, "--labels", labels, capture],
                            check=True, stdout=subprocess.DEVNULL)
-            subprocess.run([program, "notice", "-r", capture, "--policy", source / "policy/sample.policy",
-                            "--notice-log", notices], check=True, stderr=subprocess.DEVNULL)
-            with open(alerts, "w") as file:
-                subprocess.run([program, "ids", "-r", capture, "-S", source / "rules/sample.rules", "--json"],
-                               check=True, stdout=file, stderr=subprocess.DEVNULL)
-            results[run] = score(
-                load(labels), load(truth), [alert for path in (notices, alerts) for alert in alerts_in(path)])
+            commands = {}
+            for name in ("sample", "detect"):
+                commands[f"{notices}-{name}"] = [
+                    "notice", "-r", capture, "--policy", source / f"policy/{name}.policy"]
+                commands[f"{alerts}-{name}"] = ["ids", "-r", capture, "-S", source / f"rules/{name}.rules", "--json"]
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                list(pool.map(lambda item: save(program, *item), commands.items()))
             capture.unlink()
-            differences = {}
-            for rule, count in predict(load(truth)).items():
-                raised = sum(results[run]["rules"].get(rule, {}).values())
-                if raised != count:
-                    differences[rule] = f"{raised} notices in place of {count}"
-            results[run]["differences"] = differences
+            flows, incidents = load(truth), load(labels)
+            for name in ("sample", "detect"):
+                result = score(incidents, flows, [
+                    alert for path in (notices, alerts) for alert in alerts_in(f"{path}-{name}")])
+                results[f"{run} with {name}.policy and {name}.rules"] = result
+                if name == "detect":
+                    result["differences"] = undetected(incidents, flows, result)
+                    continue
+                result["differences"] = {}
+                for rule, count in predict(flows).items():
+                    raised = sum(result["rules"].get(rule, {}).values())
+                    if raised != count:
+                        result["differences"][rule] = f"{raised} notices in place of {count}"
     return results
 
 
@@ -255,8 +321,8 @@ def main():
         for run, result in results.items():
             print(f"{run}:\n{show(result)}")
             if options.swiftbeat:
-                print("The policy raised " + ("the expected number of notices" if not result["differences"]
-                                              else f"other numbers: {result['differences']}"))
+                print("The notices are as expected" if not result["differences"]
+                      else f"DIFFERENT: {result['differences']}")
     sys.exit(any(result.get("differences") for result in results.values()))
 
 

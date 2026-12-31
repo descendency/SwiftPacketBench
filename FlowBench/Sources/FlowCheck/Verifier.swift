@@ -280,8 +280,6 @@ final class Verifier: @unchecked Sendable {
     if ["tacacs", "ntp", "syslog", "sip", "dhcp", "bgp", "modbus", "coap"].contains(wanted.kind) {
       return "\(wanted.kind): SwiftFlow has no analyzer"
     }
-    // It has a tracker for datagrams, but its engine does not use it.
-    if wanted.kind == "krb5", flow.transport == .udp { return "krb5: nothing is reported over UDP" }
     return nil
   }
 
