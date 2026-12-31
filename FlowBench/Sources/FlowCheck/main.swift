@@ -84,6 +84,8 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(TLSConnectionAnalyzer.self)
   registry.register(SSHConnectionAnalyzer.self)
   registry.register(RESPConnectionAnalyzer.self)
+  registry.register(MySQLConnectionAnalyzer.self)
+  registry.register(PostgreSQLConnectionAnalyzer.self)
   registry.register(DNSTCPConnectionAnalyzer.self)
   registry.register(SMTPConnectionAnalyzer.self)
   registry.register(IMAPConnectionAnalyzer.self)

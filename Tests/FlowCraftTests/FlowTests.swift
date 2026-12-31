@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 4989)
-  #expect(hash == 14_505_263_180_195_795_228)
+  #expect(result.packets.count == 4408)
+  #expect(hash == 10_978_986_003_122_791_057)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -111,7 +111,10 @@ private func script(
         let flows = try generate(FlowStream(script: FlowScript([connection]))).flows
         let flow = try #require(flows.first { $0.name == item.name })
         // These servers speak first, and the client leaves without sending anything.
-        let sends = !["stopped.version", "too-many"].contains(item.name)
+        let silent =
+          model.name == "mysql"
+          ? ["refused.full", "refused.host", "refused.blocked"] : ["stopped.version", "too-many"]
+        let sends = !silent.contains(item.name)
         #expect(flow.serverPort == model.port && (flow.fromClient.payloadBytes > 0) == sends)
         #expect(Set(flow.behaviours).isSubset(of: known), "\(model.name) \(item.name) \(flow.behaviours)")
         #expect(model.behaviours.isEmpty == flow.behaviours.isEmpty, "\(model.name) \(item.name)")
@@ -121,7 +124,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 2600)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 3000)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -152,6 +155,18 @@ private func script(
   let kerberos = ["option.validate", "padata.fx-error", "padata.spake"]
   #expect(missing["kerberos"] == kerberos)
   #expect(missing["kerberos-udp"] == kerberos)
+  #expect(
+    missing["redis"] == [
+      "type.streamed", "command.PSYNC", "command.REPLCONF", "module.json", "module.search",
+      "module.timeseries", "session.tls",
+    ])
+  #expect(
+    missing["mysql"] == [
+      "login.sha256_password", "login.multi-factor", "session.zstd", "command.BINLOG_DUMP_GTID",
+      "command.CLONE", "packet.split", "binlog.format", "binlog.rows",
+    ])
+  #expect(
+    missing["postgres"] == ["login.scram-sha-256-plus", "login.gss", "login.sspi", "session.gss"])
   #expect(missing["http2"] == ["method.TRACE", "start.upgrade"])
   #expect(missing["h2"] == ["method.TRACE"])
   #expect(

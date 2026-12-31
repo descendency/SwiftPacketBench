@@ -6,11 +6,13 @@ Usage: CheckFlows.py flows.pcap flows.jsonl
 
 The second form generates the example flows, checks them twice for identical bytes, and then damages
 them to prove that this checker notices. Requires the Python packages h11, dnspython,
-cryptography, scapy, h2 and pylsqpack.
+cryptography, scapy, h2, pylsqpack, hiredis
+and PyMySQL.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
+FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
 """
@@ -36,6 +38,7 @@ import dns.message
 import dns.rdatatype
 import h11
 
+import FlowDatabase
 import FlowDirectory
 import FlowLines
 import FlowQUIC
@@ -596,6 +599,9 @@ def check_flow(flow, proven):
     elif truth.get("protocol") == "quic" and (client or server or flow.packets):
         kind = "quic"
         seen, found = FlowQUIC.check_quic(flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("redis", "mysql", "postgres") and (client or server):
+        kind = truth["protocol"]
+        seen, found = FlowDatabase.check_database(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
@@ -665,7 +671,7 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "2600"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "3000"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
             "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],

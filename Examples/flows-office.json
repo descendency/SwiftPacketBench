@@ -398,14 +398,26 @@
       "name": "redis",
       "protocol": "redis",
       "servers": 4,
-      "weight": 20,
+      "weight": 120,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
         }
       ]
     },
@@ -413,14 +425,26 @@
       "name": "mysql",
       "protocol": "mysql",
       "servers": 4,
-      "weight": 20,
+      "weight": 80,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
         }
       ]
     },
@@ -428,14 +452,26 @@
       "name": "postgres",
       "protocol": "postgres",
       "servers": 4,
-      "weight": 20,
+      "weight": 80,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
         }
       ]
     },
