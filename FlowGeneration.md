@@ -89,7 +89,7 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 
 ## Profiles
 
-[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every case of the models with a behaviour list. The weights and sizes in both files are estimates and not measurements of a real network.
+[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every case of the models with a behaviour list. The weights and sizes in both files are estimates. [flows-browsing.json](Examples/flows-browsing.json) comes from [measured flows](#measured-traffic), and [flows-roles.json](Examples/flows-roles.json) has [groups of hosts and linked flows](#hosts-and-linked-flows).
 
 | Field | Meaning |
 | --- | --- |
@@ -104,6 +104,117 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 | `cases` | New weights for single cases. Zero removes a case |
 
 A distribution is a list of evenly spaced percentiles, or an object with `percentiles` and `values`. A released client port rests for two minutes. The command stops with an error if a client runs out of ports. DHCP fixes the client port, so its clients take turns, and a profile needs more clients than DHCP flows in two minutes.
+
+## Hosts and linked flows
+
+Without further settings all clients are alike and every flow stands alone. [flows-roles.json](Examples/flows-roles.json) models an office of 640 hosts over a day with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `roles` | Groups of clients with a `name`, `clients` and `weight`. `services` gives new weights to services, and `activity` spreads the flows over the clients of the group |
+| `hours` | 24 weights for the hours of the day, for the profile or for one role. The average rate over a day stays as given |
+| `utcOffsetMinutes` | The local time of `hours`. Captures start at 22:13 UTC |
+| `popularity` | In a service, spreads the flows over its servers |
+| `before` | In a service, flows that prepare a connection: another `service`, a `percent`, and `waitMicroseconds` |
+| `visit` | In a service, further `connections` that belong to the first, their `gapMicroseconds`, and `sameServerPercent` |
+
+A DNS service in `before` looks up the server. The answer holds its address, the connection starts after it arrives, and HTTP and TLS use the name from the lookup. A visit has its own number in `visit` of the truth file, and `part` says `lookup`, `before`, `first` or `further`. `role` names the group. Linked flows come in addition to `--count`.
+
+Lookups are single A or AAAA questions. Clients keep no cache, so `percent` stands for how often they must ask. Names in Kerberos tickets and SMB paths do not follow the lookup.
+
+## Measured traffic
+
+`calibrate` reads a `conn.log` of Zeek, as text or JSON, and writes a profile with the same mix.
+
+```sh
+"$bench" calibrate conn.log profile.json --client 10.0.0.0/8
+"$bench" flows --profile profile.json --count 5000 --truth flows.jsonl flows.pcap
+python3 Tools/CheckCalibration.py conn.log flows.jsonl --client 10.0.0.0/8
+```
+
+The profile holds only weights and percentiles, and no addresses or names. It covers services, ports, endings, bytes in both directions, durations, gaps between flows, servers and clients by activity, lookups before web connections, and connections that start within a second of each other. Hours of the day need at least 23 hours of data.
+
+Three fields of a shape carry the measured values: `clientBytes`, `serverBytes` and `durationMicroseconds`. The generator then picks cases that fit, fills bodies, cookies and names up to the size, and stretches pauses. A long quiet connection sends a keep-alive probe every 45 seconds, as browsers do.
+
+[CheckCalibration.py](Tools/CheckCalibration.py) shares no code with the calibration. It prints the Kolmogorov-Smirnov distance of each distribution: the largest difference between the cumulative shares, from 0 to 1. As a yardstick it compares one half of the source with the other. These are the results for three captures of normal traffic from the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-overview):
+
+| Capture | Flows | Distributions | Median distance | Median between halves | Largest distance |
+| --- | --- | --- | --- | --- | --- |
+| CTU-Normal-33, a person on Windows 7 | 4,494 | 18 | 0.027 | 0.034 | 0.219, bytes from QUIC servers |
+| CTU-Normal-22, scripted visits on Linux | 75,172 | 14 | 0.020 | 0.008 | 0.172, bytes of DNS queries |
+| CTU-Normal-20, scripted visits on Windows | 18,838 | 14 | 0.034 | 0.010 | 0.080, duration of TLS |
+
+The average volume of a flow depends on a few very large downloads, so short runs miss it: these reached 36% to 66% of the source. In 79,000 flows from CTU-Normal-20 it came within 9% for each service.
+
+[flows-browsing.json](Examples/flows-browsing.json) comes from the first of them. The dataset itself is not part of this repository.
+
+The method has limits:
+
+- `conn.log` does not count requests. The profile assumes one for each 800 bytes from the client.
+- Only a refused connection shows the round trip. With fewer than 30 of them the profile uses estimates.
+- A lookup counts as linked if it ended up to one second before the connection. In busy data this also finds pairs by chance.
+- Sizes and durations are related only through groups of flows with similar downloads.
+- ICMP, DHCP and services with fewer than one in 1,000 flows are left out. Multicast becomes unicast.
+- Unknown services become plain bytes.
+
+## Lossy networks
+
+Without further settings every packet arrives in order. `paths` in a profile, or `path` in a script, puts a network between the hosts of a TCP connection. Both sides then react to it as real TCP endpoints: they notice losses, send again, shrink and grow their windows, and wait for slow readers. [flows-loss.json](Examples/flows-loss.json) mixes 15 kinds of network, and [flows-loss-script.json](Examples/flows-loss-script.json) places single faults.
+
+| Field | Meaning |
+| --- | --- |
+| `lossPercent`, `lossRun` | Share of lost packets, and how many are lost in a row on average |
+| `duplicatePercent`, `reorderPercent`, `reorderMicroseconds` | Packets that arrive twice or late |
+| `kilobitsPerSecond`, `queuePackets` | The slowest link and its queue. A full queue loses packets |
+| `capture` | `client`, `middle` or `server`. Packets lost before this point are not in the capture |
+| `captureLossPercent` | Packets that arrive although the capture lacks them |
+| `receiveBuffer`, `readKilobitsPerSecond` | A slow reader, which closes the window |
+| `congestion` | `cubic` (RFC 9438) or `reno` (RFC 5681) |
+| `selectiveAcknowledgment`, `timestamps`, `windowScale`, `ecn`, `fastOpen`, `segmentSize` | TCP options and features |
+| `closing` | `normal`, `half` or `simultaneous` |
+| `windowProbe`, `keepAliveMicroseconds` | Probes of a closed window and of a quiet connection |
+| `faults` | Only in scripts: `lose`, `duplicate`, `delay`, `mark`, `miss` or `cut` one packet, counted per side from zero |
+
+`faults` differ from `edits`. After a fault, the connection continues as real hosts would continue it. An edit changes a finished packet, and nobody reacts.
+
+The truth record of such a connection has a `path` with the view of a monitor, up to the close: `streamBytes` counts different payload bytes, `repeatedBytes` and `repeatedPackets` those captured before, `latePackets` new bytes from before the highest captured one, and `missingBytes` those that the capture lacks. A connection with missing bytes still lists all its transactions, although a monitor may not see them.
+
+TCP has its own list of 46 behaviours. The profile and the script together generate 35 (76.1%): options, handshake and FIN retries, delayed, duplicate and selective acknowledgments, six kinds of retransmission, limited transmit, closed windows, probes, congestion marks and unusual closes. Not generated are multipath TCP, TCP-AO, the user timeout, simultaneous opens, challenge acknowledgments, repacketized segments, undone reductions, path MTU discovery, old duplicates, accurate ECN and urgent data.
+
+Paths have limits:
+
+- They apply to TCP. Datagrams, connections with linked ones such as FTP, and the linked ones themselves use the ideal network.
+- A path never loses more than three copies of one segment by chance, so every connection completes. Only `cut` ends one early.
+- Random capture loss spares SYN, FIN and RST.
+
+## Flow records
+
+An exporter can watch the generated packets like a router or probe, and send NetFlow 5, NetFlow 9 or IPFIX to a collector.
+
+```sh
+"$bench" flows --profile Examples/flows-office.json --count 5000 --exporter Examples/export-ipfix.json \
+  --export export.pcap --export-truth export.jsonl flows.pcap
+```
+
+`export.pcap` holds the messages. Each line of `export.jsonl` is one flow record as the collector should read it, with `lost` if its message never arrived. The capture itself stays unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `netflow5`, `netflow9` or `ipfix` |
+| `transport`, `container` | `udp` or `tcp`, and `messages` for an IPFIX file instead of packets |
+| `exporter`, `collector`, `port`, `domain` | Addresses, port and the exporter's number for itself |
+| `activeSeconds`, `idleSeconds`, `closeSeconds` | When a record ends: 60 seconds after its start, 15 after its last packet, or 1 after FIN or RST |
+| `cacheFlows` | Flows that fit in memory. The one that has been quiet for longest leaves early |
+| `sampling` | Count only every packet with this distance |
+| `bidirectional` | One record for both directions |
+| `applicationNames`, `shortCounters` | Fields of variable length, and counters of four bytes |
+| `optionRecords` | Records about sampling, interfaces and the exporter |
+| `templateSeconds`, `firstTemplateSeconds` | How often templates are repeated, and how late the first ones are |
+| `lossPercent` | Messages that never arrive |
+
+The exporter checks its timeouts once per second. A record ends with FIN once both directions have closed, or with FIN in its own direction if it has only one. Later fragments have no ports, so they form records with port 0. Octets count from the IP header on.
+
+The list has 40 behaviours of flow export, and the five examples generate 30 (75.0%). Not generated are sFlow, SCTP, TLS, changed templates, structured lists, type information, anonymized records, random and hash sampling, and mediators. Over TCP all messages stay in memory until the end.
 
 ## Scripted connections
 
@@ -121,7 +232,101 @@ List the packet numbers for edits with
 "$bench" flows --script Examples/flows-script.json --packets
 ```
 
-Edits do not make the other side react. A dropped segment stays lost unless you also script its retransmission.
+Edits do not make the other side react. A dropped segment stays lost unless you also script its retransmission. Use the `faults` of a `path` for a loss with its consequences.
+
+## Labelled incidents
+
+A plan of incidents adds attack patterns to the traffic, and harmless traffic that looks like them. Every flow of an incident has its number in the truth file, and `--labels` writes what a detector should find. The packets exist only in files, so nothing is attacked. Hostile requests are well-known test strings, and the programs contain no code.
+
+```sh
+"$bench" flows --profile Examples/flows-roles.json --count 3000 \
+  --incidents Examples/incidents-office.json --labels labels.jsonl --truth flows.jsonl flows.pcap
+"$bench" flows --incidents Examples/incidents-all.json --labels labels.jsonl flows.pcap
+```
+
+```json
+{"kind": "password.guessing", "startMicrosecond": 900000000, "count": 200, "service": "ssh", "targets": 1}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | One of the names below |
+| `startMicrosecond` | Time from the start of the capture |
+| `count` | Connections in total. They take turns over the sources and targets |
+| `everyMicroseconds`, `jitterPercent` | Time between two starts, and a random delay as a share of it |
+| `sources`, `targets` | Number of hosts. They have addresses of their own, 198.19.x.x outside and 10.3.x.x inside |
+| `client` | A client of the profile, from 0, that causes the incident among its other traffic |
+| `service` | A service of the profile whose servers are the targets, on its port |
+| `protocol` | For `password.guessing`: `ssh`, `ftp`, `smb`, `ldap`, `imap`, `pop3`, `smtp`, `redis`, `mysql`, `postgres`, `kerberos` or `http`. For `password.spraying`: `http` or `kerberos` |
+| `port`, `bytes` | Another port, and the size of an upload or program |
+
+Only `kind` is required. An incident without `client` leaves every other packet as it was, so one capture can be compared with and without attacks.
+
+| Kind | ATT&CK | Pattern |
+| --- | --- | --- |
+| `scan.syn` | T1046 | Half-open connections to many ports |
+| `scan.connect` | T1046 | Complete connections to many ports |
+| `scan.fin` | T1046 | Segments with only FIN to many ports |
+| `scan.null` | T1046 | Segments without flags to many ports |
+| `scan.xmas` | T1046 | Segments with FIN, PSH and URG to many ports |
+| `scan.udp` | T1046 | Datagrams to many ports |
+| `sweep.hosts` | T1018 | One port on many hosts |
+| `accounts.kerberos` | T1087.002 | Login names tried without a password |
+| `accounts.ldap` | T1087.002, T1069.002 | Searches for all accounts, groups and computers |
+| `shares.list` | T1135 | The server service asked on many hosts |
+| `dns.zone-transfer` | T1590.002 | A copy of a whole DNS zone |
+| `mail.addresses` | T1589.002 | A mail server asked for valid addresses |
+| `password.guessing` | T1110.001 | Many passwords for one account |
+| `password.spraying` | T1110.003 | One password for many accounts |
+| `tickets.service` | T1558.003 | Tickets with an old cipher for many services |
+| `tickets.login` | T1558.004 | Logins of many users who need no proof |
+| `beacon.http` | T1071.001 | Short requests at regular times |
+| `beacon.tls` | T1071.001, T1573.002 | Short sessions at regular times with a certificate that signs itself |
+| `beacon.dns` | T1071.004 | Text records asked at regular times |
+| `tunnel.dns` | T1071.004, T1572, T1048.003 | Data inside the names of lookups |
+| `names.generated` | T1568.002 | Lookups of random names, most of them missing |
+| `port.unusual` | T1571 | Known protocols on ports of others |
+| `port.knocking` | T1205.001 | Closed ports in a fixed order, then a connection |
+| `download.program` | T1105 | A Windows program over HTTP |
+| `mining` | T1496.001 | The Stratum protocol of mining pools |
+| `upload.http` | T1048.003 | A large upload in the clear |
+| `upload.tls` | T1048.002 | A large encrypted upload |
+| `upload.ftp` | T1048.003 | Two large files sent by FTP |
+| `upload.slices` | T1030, T1048.003 | Uploads of equal size at regular times |
+| `flood.syn` | T1499.001 | Connections that false addresses never complete |
+| `flood.udp` | T1498.001 | Large datagrams from many hosts |
+| `flood.http` | T1499.002 | Costly requests from many hosts |
+| `requests.slow` | T1499.002 | Requests that never end |
+| `amplification.dns` | T1498.002 | Large DNS answers to a false source |
+| `amplification.ntp` | T1498.002 | Lists of NTP clients sent to a false source |
+| `web.attack` | T1190 | Hostile input for web applications |
+| `web.scan` | T1595.002 | A scanner that names itself |
+| `web.wordlist` | T1595.003 | Many paths, most of them missing |
+| `shares.program` | T1021.002 | A program copied to the administrative shares of several hosts |
+| `harmless.backup` | - | A large upload to a backup server |
+| `harmless.monitoring` | - | One host checks many servers in turn |
+| `harmless.update-check` | - | A program asks for updates at regular times |
+| `harmless.block-list` | - | A mail server looks senders up in a block list |
+| `harmless.long-names` | - | Long names of storage servers |
+| `harmless.wrong-password` | - | Two typing errors, then a login |
+| `harmless.crawler` | - | A search engine reads many pages |
+| `harmless.self-signed` | - | The settings page of a printer |
+
+A label names the kind, the techniques of [MITRE ATT&CK](https://attack.mitre.org), whether it is an attack, first and last time, sources, targets and number of flows. `measures` holds what a detector could count, such as different ports, failed logins, missing names or bytes sent. Flows of FIN, NULL and Xmas scans are marked `edited`, because monitors name the state of a connection without SYN differently.
+
+The 39 attack kinds show 31 techniques. ATT&CK lists analytics on network traffic for 226 techniques (data of 23 December 2026). 26 of them are covered, which is 11.5%. Many of the others need a protocol without a model, such as RDP or ARP, or look like ordinary traffic. Patterns are typical and not copies of real tools. A detector that finds all of them can still miss real attacks.
+
+[FlowIncidents.py](Tools/FlowIncidents.py) proves each label. It recomputes the measures from the bytes and holds each incident against the rules of every other kind, since a label that fits two kinds would say little. It then damages the labels to prove that it notices.
+
+[ScoreAlerts.py](Tools/ScoreAlerts.py) compares alerts with labels. It reads notices of SwiftBeat and Zeek, alerts of SwiftBeat's `ids` command and Suricata's `eve.json`. It lists the rules that fired for each incident, and for each rule the alerts for attacks, harmless incidents and other traffic.
+
+```sh
+python3 -B Tools/FlowIncidents.py "$bench"
+python3 -B Tools/ScoreAlerts.py labels.jsonl flows.jsonl notice.log eve.json
+python3 -B Tools/ScoreAlerts.py --swiftbeat "$bench" path/to/swiftbeat ../SwiftBeat
+```
+
+With its sample policy and rules, SwiftBeat raises an alert for 23 of the 51 incidents that are attacks in `incidents-all.json`, and for 4 of the 8 harmless ones. In the office it is 9 of 11 attacks and 1 of 4 harmless incidents. Some of these alerts say little: a sample rule for large TCP payloads fires for most downloads, and causes 142,592 of the 143,555 alerts for ordinary flows. Nothing in the samples notices password guessing, beacons over HTTP or DNS tunnels. The samples show the syntax and are not meant as protection. The counting rules of the policy raise exactly the number of notices that follows from the expected flows.
 
 ## Expected records
 
@@ -129,12 +334,19 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+
+[FlowLinks.py](Tools/FlowLinks.py) reads what lies between flows. Each looked-up connection must go to an address from the answer, start after it and use the same name. The shares of links, roles and services must agree with the profile within the range of chance.
+
+[FlowExport.py](Tools/FlowExport.py) meters the capture again, decodes every flow message, and compares both with the expected records. The package `netflow` reads the same messages as a second opinion, except for those with fields of variable length.
 
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap netflow
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowExport.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowLinks.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowIncidents.py "$bench"
 ```
 
 `flow-check` feeds the generator straight into SwiftFlow, or reads a capture with its truth file, and compares every flow and transaction.
@@ -143,12 +355,13 @@ python3 -m venv /tmp/spb-check
 swift build --package-path FlowBench -c release
 check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-check"
 "$check" --profile Examples/flows-office.json --count 20000 --workers 0,4
+"$check" --incidents Examples/incidents-all.json
 "$check" flows.pcap flows.jsonl
 ```
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The profiles need SwiftFlow 0.14, which fixed what they had shown in 0.13. It has these known gaps, which `flow-check` counts under `gaps` without failing:
+The comparison needs a SwiftFlow later than 0.14. Version 0.14 counts retransmitted TCP bytes twice, reports no missing bytes, and does not notice SSH on port 443. SwiftFlow has these known gaps, which `flow-check` counts under `gaps` without failing:
 
 - It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
 - Its Kerberos tracker for UDP is not connected to the engine.
@@ -158,27 +371,27 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 
 ### Compare SwiftBeat's logs
 
-[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on both example profiles and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
+[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on five example profiles and on every kind of incident, and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-SwiftBeat 0.39 matches both profiles apart from these differences.
+A SwiftBeat later than 0.39, built with a SwiftFlow later than 0.14, matches apart from these differences. SwiftBeat 0.39 also has no `missed_bytes`, and other byte counts for connections with losses.
 
 | Difference | Cause |
 | --- | --- |
 | Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos, the databases or the models of phase 28 either |
-| `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
+| `TLS_PSK_WITH_AES_128_GCM_SHA256` and `TLS_RSA_WITH_3DES_EDE_CBC_SHA` appear as numbers in `ssl.log` | SwiftPacket has no names for them |
 
 SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HTTP/1.1 request `PRI *`. Later versions log its requests. The example profiles do not show this, since `http2` uses port 50051.
 
 ## Limits
 
-- TCP is orderly. There is no loss, congestion control or window limit unless a script edits packets.
+- Only TCP connections with a `path` lose packets or react to congestion.
 - A flow has one client and one server. There is no multicast or broadcast, and IPv6 datagrams are never fragmented.
-- Flows are independent, apart from DNS over TCP after a truncated answer. A web request does not follow its DNS lookup.
-- Host roles, daily cycles and measured distributions are not modelled.
+- Only TCP and UDP are generated, so a closed UDP port sends no ICMP message, and there are no ping sweeps or ICMP tunnels.
+- Hosts keep no state between visits, such as a DNS cache or a Kerberos ticket.
 
 ## Roadmap
 
@@ -191,8 +404,8 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 26 | HTTP/2, QUIC and HTTP/3 | Done |
 | 27 | Databases: Redis, MySQL, PostgreSQL | Done |
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Done |
-| 29 | TCP loss, retransmission and congestion | Planned |
-| 30 | IPFIX and NetFlow records | Planned |
-| 31 | Calibration with public flow data, host roles and linked flows | Planned |
-| 32 | Labelled anomalies for offline tests | Planned |
-| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs |
+| 29 | TCP loss, retransmission and congestion | Done |
+| 30 | IPFIX and NetFlow records | Done |
+| 31 | Calibration with public flow data, host roles and linked flows | Done |
+| 32 | Labelled anomalies for offline tests | Done |
+| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs, and four counting notices |

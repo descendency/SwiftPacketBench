@@ -158,6 +158,9 @@ public struct Conversation: Equatable, Sendable {
   public var clientPort: UInt16?
   public var messages: [Message] = []
   public var ending: Ending = .closed
+  /// Quiet time with keep-alive probes, before this message or, after the last one, before the close.
+  public var idle: UInt64 = 0
+  public var idleBefore = 0
   public var transactions: [ExpectedTransaction] = []
   /// Names from the protocol's behaviour list.
   public var behaviours: Set<String> = []

@@ -3,13 +3,14 @@
 
 Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
-Runs `swiftbeat logs` on two example captures and checks conn.log, http.log, dns.log, ssl.log and
+Runs `swiftbeat logs` on three example captures and checks conn.log, http.log, dns.log, ssl.log and
 ssh.log field by field. Names follow Zeek, whose log format SwiftBeat
 uses. Differences are grouped by kind, and any difference gives exit status 1.
 """
 
 import argparse
 import collections
+import concurrent.futures
 import json
 import pathlib
 import subprocess
@@ -52,6 +53,12 @@ def link_layer(flow, side, late):
     return total["frameBytes"] - after["frameBytes"] - 14 * packets - 20 * joined(total)
 
 
+def missing(flow):
+    """Payload bytes that the capture lacks."""
+    path = flow.get("path")
+    return path["fromClient"]["missingBytes"] + path["fromServer"]["missingBytes"] if path else 0
+
+
 def joined(total):
     """Packets that disappear when a monitor joins fragments, each with an IPv4 header."""
     return total.get("laterFragments", 0)
@@ -62,10 +69,16 @@ def check_connection(flow, row, differences):
     state = ("SF" if flow["fromServer"]["packets"] else "S0") if udp else STATES[flow["ending"]]
     end = flow.get("closeMicrosecond", flow["lastMicrosecond"])
     expected = {"conn_state": state}
+    path = flow.get("path")
+    if path:
+        expected["missed_bytes"] = missing(flow)
     for name, side, late in (("orig", "fromClient", "clientAfterClose"),
                              ("resp", "fromServer", "serverAfterClose")):
         for field, total in (("bytes", "payloadBytes"), ("pkts", "packets")):
             expected[f"{name}_{field}"] = flow[side][total] - flow[late][total]
+        if path:
+            # Zeek takes the size from the sequence numbers, so repeated bytes count once.
+            expected[f"{name}_bytes"] = path[side]["streamBytes"] + path[side]["missingBytes"]
         expected[f"{name}_pkts"] -= joined(flow[side])
         expected[f"{name}_ip_bytes"] = link_layer(flow, side, late)
     for field, value in expected.items():
@@ -161,6 +174,9 @@ def compare(truth, folder):
                 for field in ("conn_state", "orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts")}
             continue
         check_connection(flow, row, differences)
+        # Bytes that the capture lacks may hide or cut any message.
+        if missing(flow):
+            continue
         found = [{"method": item.get("method"), "uri": item.get("uri"),
                   "status_code": item.get("status_code")} for item in mine["http"]]
         check_rows("http.log", flow, http_rows(flow), found, differences)
@@ -188,20 +204,34 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[1] / "Examples"
     failed = False
     runs = {
+        "browsing": ["--profile", root / "flows-browsing.json"],
+        "roles": ["--profile", root / "flows-roles.json"],
         "coverage": ["--profile", root / "flows-coverage.json"],
+        "loss": ["--profile", root / "flows-loss.json", "--script", root / "flows-loss-script.json"],
         "office": ["--profile", root / "flows-office.json", "--script", root / "flows-script.json"],
     }
-    with tempfile.TemporaryDirectory() as name:
-        for run, inputs in runs.items():
-            folder = pathlib.Path(name) / run
-            folder.mkdir()
-            capture, truth = folder / "flows.pcap", folder / "flows.jsonl"
-            subprocess.run(
-                [options.bench, "flows", *inputs, "--count", options.count, "--seed", options.seed,
-                 "--truth", truth, capture], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(
-                [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json"],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    counts = {"browsing": 1000, "roles": 1500}
+    for run, inputs in runs.items():
+        inputs += ["--count", str(counts.get(run, options.count))]
+    # Attack patterns, without a profile.
+    runs["incidents"] = ["--incidents", root / "incidents-all.json"]
+
+    def produce(item):
+        run, inputs = item
+        folder = pathlib.Path(name) / run
+        folder.mkdir()
+        capture, truth = folder / "flows.pcap", folder / "flows.jsonl"
+        subprocess.run(
+            [options.bench, "flows", *inputs, "--seed", options.seed, "--truth", truth, capture],
+            check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        capture.unlink()
+        return run, folder, truth
+
+    with tempfile.TemporaryDirectory() as name, concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for run, folder, truth in pool.map(produce, runs.items()):
             flows, logs, edited, differences = compare(truth, folder)
             totals = ", ".join(f"{len(rows)} {log}" for log, rows in logs.items())
             print(f"{run}: {len(flows)} flows against {totals} records")

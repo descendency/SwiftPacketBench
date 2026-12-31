@@ -361,6 +361,25 @@ struct LDAPModel: ProtocolModel {
     return [(SPNEGO.kerberos(ticket), SPNEGO.accepted(KerberosModel.reply(&out.rng)))]
   }
 
+  /// A login and searches for every account, group and computer of the domain.
+  static func survey(entries: Int, _ out: inout ConversationBuilder) {
+    var session = Session(out)
+    session.bind(alice, password: "secret")
+    let filters: [Filter] = [
+      .and([.equals("objectCategory", "person"), .equals("objectClass", "user")]), .equals("objectClass", "group"),
+      .equals("objectClass", "computer"), .present("servicePrincipalName"), .equals("adminCount", "1"),
+      .equals("objectClass", "trustedDomain"),
+    ]
+    for (index, filter) in filters.enumerated() {
+      var search = Session.Search()
+      search.filter = filter
+      search.attributes = ["cn", "memberOf", "servicePrincipalName"]
+      session.search(search, entries: max(1, entries / (index + 1)), pause: 300_000)
+    }
+    session.unbind()
+    out = session.out
+  }
+
   private static let recipes: [Recipe] = [
     bound("search", 300) { session in
       var search = Session.Search()

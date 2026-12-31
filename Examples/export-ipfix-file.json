@@ -1,0 +1,5 @@
+{
+  "format": "ipfix",
+  "container": "messages",
+  "shortCounters": true
+}

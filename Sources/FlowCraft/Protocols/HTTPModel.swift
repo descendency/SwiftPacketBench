@@ -146,9 +146,16 @@ struct HTTPModel: ProtocolModel {
   }
 
   private static func send(_ request: Request, _ out: inout ConversationBuilder) {
-    var headers: [Header] = [("Host", request.method == "CONNECT" ? request.target : host)]
-    headers.append(("User-Agent", out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"))
+    var headers: [Header] = [("Host", request.method == "CONNECT" ? request.target : out.site ?? host)]
+    if !request.headers.contains(where: { $0.0 == "User-Agent" }) {
+      headers.append(("User-Agent", out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"))
+    }
     headers += request.headers
+    if out.fit != nil, case .none = request.body {
+      // Browsers fill most of a request with cookies.
+      let size = min(out.upSize(), 8000) - 14
+      if size > 0 { headers.append(("Cookie", "id=" + String(repeating: "c", count: size))) }
+    }
     let body = frame(request.body, &headers)
     out.client(Content(head("\(request.method) \(request.target) \(request.version)", headers)) + body)
     out.cover("method.\(request.method)")
@@ -202,6 +209,16 @@ struct HTTPModel: ProtocolModel {
     send(request, &out)
     reply(status, headers, body, to: &out)
     finish(request, status, &out)
+  }
+
+  /// One request with its answer, for traffic that no case describes.
+  static func visit(
+    _ method: String, _ target: String, _ headers: [(String, String)] = [], body: Content? = nil, status: Int = 200,
+    type: String = "text/html", answer: Content, _ out: inout ConversationBuilder
+  ) {
+    exchange(
+      Request(method: method, target: target, headers: headers, body: body.map { .length($0) } ?? .none), status,
+      [("Content-Type", type)], .length(answer), &out)
   }
 
   private static func page(_ size: Int, _ out: inout ConversationBuilder) -> (String, Content) {
@@ -407,7 +424,7 @@ struct HTTPModel: ProtocolModel {
       let request = Request(method: "POST", target: "/upload")
       let body = Content(fill: 101, count: max(1, out.upSize()))
       var headers: [Header] = [
-        ("Host", host), ("Content-Type", "application/octet-stream"), ("Expect", "100-continue"),
+        ("Host", out.site ?? host), ("Content-Type", "application/octet-stream"), ("Expect", "100-continue"),
       ]
       _ = frame(.length(body), &headers)
       out.client(Content(head("POST /upload HTTP/1.1", headers)))
@@ -551,7 +568,7 @@ struct HTTPModel: ProtocolModel {
       exchange(second, 200, [("Content-Type", "text/plain")], short("welcome"), &out)
     },
     recipe("proxy", 30) { out in
-      let request = Request(method: "GET", target: "http://\(host)\(path("page", &out))")
+      let request = Request(method: "GET", target: "http://\(out.site ?? host)\(path("page", &out))")
       exchange(
         request, 407, [("Proxy-Authenticate", "Basic realm=\"proxy\"")], short("sign in"), &out)
     },
@@ -627,7 +644,7 @@ struct HTTPModel: ProtocolModel {
     recipe("status.408", 5, ends: true) { out in
       // The client stops in the middle of its body.
       let request = Request(method: "POST", target: "/slow")
-      var content = Content(head("POST /slow HTTP/1.1", [("Host", host), ("Content-Length", "1000")]))
+      var content = Content(head("POST /slow HTTP/1.1", [("Host", out.site ?? host), ("Content-Length", "1000")]))
       content.append(fill: 115, count: 400)
       out.client(content)
       out.cover("method.POST", "target.origin", "body.request.length", "connection.close")
@@ -643,7 +660,7 @@ struct HTTPModel: ProtocolModel {
         Content(
           head(
             "PUT /large HTTP/1.1",
-            [("Host", host), ("Content-Length", "5000000"), ("Expect", "100-continue")])))
+            [("Host", out.site ?? host), ("Content-Length", "5000000"), ("Expect", "100-continue")])))
       out.cover("method.PUT", "target.origin", "connection.close")
       reply(417, [("Connection", "close")], short("no"), to: &out)
       finish(request, 417, &out)

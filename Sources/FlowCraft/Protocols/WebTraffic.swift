@@ -55,6 +55,17 @@ protocol WebSession {
 extension WebSession {
   mutating func run(_ item: Web) throws { try run([item], together: false, pause: 0) }
   mutating func run(_ items: [Web]) throws { try run(items, together: false, pause: 0) }
+
+  /// The request with the name that the client looked up, and with cookies up to a measured size.
+  mutating func adapted(_ web: Web) -> Web {
+    var web = web
+    if let site = out.site, web.host == Web.host { web.host = site }
+    if out.fit != nil, web.upload == nil, web.method == "GET" {
+      let size = min(out.upSize(), 4000) - 12
+      if size > 0 { web.fields.append(HeaderField("cookie", String(repeating: "c", count: size))) }
+    }
+    return web
+  }
 }
 
 enum WebTraffic {

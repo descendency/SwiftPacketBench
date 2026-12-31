@@ -118,6 +118,10 @@ public struct FlowScript: Codable, Sendable {
     public var ending: Conversation.Ending?
     public var edits: [Edit]?
     public var transactions: [ExpectedTransaction]?
+    /// The network between the hosts, and exact faults to which both sides react.
+    public var path: NetworkPath?
+    /// First sequence numbers, 1000 and 5000 by default.
+    public var clientSequence, serverSequence: UInt32?
     public var `repeat`: Repetition?
 
     public init(
@@ -150,8 +154,26 @@ struct ReadyFlow {
   var clientSequence: UInt32
   var serverSequence: UInt32
   var edits: [FlowScript.Edit] = []
+  var path: NetworkPath?
+  var pathSeed: UInt64 = 0
   /// Position of the generated client, whose ports are managed.
   var clientIndex: Int?
+  /// The group of flows that belong together, and the place of this one in it.
+  var visit: UInt64?
+  var part: ExpectedFlow.Part?
+  var role: String?
+  /// The number of the incident that this flow belongs to.
+  var incident: Int?
+  /// Packets that replace those of the conversation.
+  var probe: Probe?
+
+  /// When the last packet passes.
+  var lastTime: UInt64 {
+    guard var (packets, _) = try? packets() else { return start }
+    var last = start
+    while let step = packets.next() { last = max(last, step.time) }
+    return last
+  }
 
   /// The connections that this one causes, in the order of their start.
   func followUps(_ links: [ConversationBuilder.FollowUp], port: UInt16) -> [ReadyFlow] {
@@ -170,6 +192,8 @@ struct ReadyFlow {
       flow.start = start + delay
       flow.edited = false
       flow.edits = []
+      flow.path = nil
+      flow.part = nil
       flow.conversation = link.conversation
       flow.clientSequence &+= UInt32(truncatingIfNeeded: delay)
       flow.serverSequence &+= UInt32(truncatingIfNeeded: delay)
@@ -189,7 +213,8 @@ struct ReadyFlow {
     let segment = client.isIPv6 ? 1440 : 1460
     var packets = FlowPackets(
       conversation, start: start, roundTrip: roundTrip, segmentSize: segment,
-      clientSequence: clientSequence, serverSequence: serverSequence)
+      clientSequence: clientSequence, serverSequence: serverSequence, path: path, seed: pathSeed)
+    if let probe { return (FlowPackets(conversation, steps: probe.steps(self), from: packets), []) }
     guard !edits.isEmpty else { return (packets, []) }
     var steps = [PacketStep]()
     while let step = packets.next() {
@@ -199,7 +224,7 @@ struct ReadyFlow {
       }
     }
     let (edited, changes) = try Self.apply(edits, to: steps, conversation, name: name)
-    return (FlowPackets(conversation, steps: edited), changes)
+    return (FlowPackets(conversation, steps: edited, from: packets), changes)
   }
 
   private static func apply(
@@ -316,7 +341,19 @@ extension FlowScript {
           start: item.startMicrosecond + UInt64(copy) * repetition.everyMicroseconds,
           client: client, server: server, clientPort: clientPort,
           roundTrip: item.roundTripMicroseconds ?? 500, conversation: conversation,
-          clientSequence: 1000, serverSequence: 5000, edits: item.edits ?? [])
+          clientSequence: item.clientSequence ?? 1000, serverSequence: item.serverSequence ?? 5000,
+          edits: item.edits ?? [])
+        if let path = item.path {
+          try path.validate(item.name)
+          guard conversation.transport == .tcp, links.isEmpty else {
+            throw failure("A path needs a TCP connection without linked ones")
+          }
+          ready.path = path
+          ready.pathSeed = rng.next()
+          // After a cut only the author knows how much of a modelled exchange a monitor can see.
+          let isCut = path.faults?.contains { $0.action == .cut } ?? false
+          if isCut, item.protocol != nil, item.transactions == nil { ready.edited = true }
+        }
         ready.conversation.serverPort = serverPort
         result.append(ready)
         for (offset, var next) in ready.followUps(links, port: serverPort).enumerated() {

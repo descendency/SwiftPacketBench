@@ -1,3 +1,5 @@
+import PacketCraft
+
 /// DNS over UDP and TCP from RFC 1035 and the documents that extend it.
 struct DNSModel: ProtocolModel {
   typealias Record = DNSMessage.Record
@@ -302,7 +304,49 @@ struct DNSModel: ProtocolModel {
   ) -> DNSMessage {
     DNSMessage(
       id: UInt16(out.number(0..<65536)), flags: Flag.recursionDesired,
-      questions: [(name, type, 1)], extra: edns ? .init() : nil)
+      // The stub resolvers of common systems send no EDNS, and measured queries are too short for it.
+      questions: [(name, type, 1)], extra: edns && out.fit == nil ? .init() : nil)
+  }
+
+  /// The lookup of one host, whose answer another connection then uses.
+  static func lookup(_ name: String, _ host: HostAddress, size: Int = 0, _ out: inout ConversationBuilder) {
+    let type: UInt16 = host.isIPv6 ? 28 : 1
+    let query = query(name, type, &out)
+    let record = Record(name: name, type: type) { $0.raw(host.bytes) }
+    let reply = answer(query, [record])
+    let more = filler(record, max(0, size - reply.bytes.count), &out)
+    exchange(query, more.isEmpty ? reply : answer(query, [record] + more), &out)
+    out.cover(host.isIPv6 ? "type.AAAA" : "type.A")
+  }
+
+  enum Reply {
+    case address([UInt8]), missing, texts([String])
+  }
+
+  /// One lookup of any name, for traffic that no case describes.
+  static func ask(_ name: String, type: UInt16 = 1, _ reply: Reply, _ out: inout ConversationBuilder) {
+    let query = query(name, type, &out)
+    switch reply {
+    case .address(let bytes):
+      exchange(query, answer(query, [Record(name: name, type: 1) { $0.raw(bytes) }]), &out)
+    case .missing: exchange(query, answer(query, code: 3, authorities: [soa.record(zone)]), &out)
+    case .texts(let texts):
+      exchange(
+        query, answer(query, texts.map { text in Record(name: name, type: 16) { $0.text(text) } }), &out)
+    }
+  }
+
+  /// Further addresses of the same name, up to a measured size.
+  private static func filler(_ record: Record, _ size: Int, _ out: inout ConversationBuilder) -> [Record] {
+    let isLong = record.type == 28
+    let count = min(size / (isLong ? 28 : 16), 40)
+    if count > 0 { out.cover("answer.several") }
+    return (0..<max(0, count)).map { number in
+      Record(name: record.name, type: record.type) { wire in
+        if isLong { wire.raw([0x20, 1, 0xd, 0xb8] + Array(repeating: 0, count: 11) + [UInt8(number + 20)]) }
+        else { wire.raw([198, 19, 1, UInt8(number)]) }
+      }
+    }
   }
 
   private static func answer(
@@ -351,7 +395,19 @@ struct DNSModel: ProtocolModel {
 
   /// A name that differs between lookups, as real clients ask for many hosts.
   private static func host(_ out: inout ConversationBuilder) -> String {
-    "host\(out.number(0..<100_000)).\(zone)"
+    guard out.fit != nil else { return "host\(out.number(0..<100_000)).\(zone)" }
+    return lengthen("h\(out.number(100..<1000))", by: out.upSize())
+  }
+
+  /// A name under `test` with further labels, to fill a measured size. A label has at most 63 bytes,
+  /// and a name 255.
+  static func lengthen(_ name: String, by extra: Int) -> String {
+    let extra = max(0, min(extra, 180))
+    let labels = stride(from: 0, to: extra, by: 51).map { start in
+      // One more byte cannot form a label of its own.
+      "." + String(repeating: "n", count: max(1, min(50, extra - start - 1)))
+    }
+    return name + labels.joined() + ".test"
   }
 
   private static func join(_ owner: String) -> String { owner.isEmpty ? zone : "\(owner).\(zone)" }
@@ -362,7 +418,9 @@ struct DNSModel: ProtocolModel {
     Recipe("type.\(kind.name)", kind.weight) { out in
       let name = ["A", "AAAA"].contains(kind.name) ? host(&out) : join(kind.owner)
       let query = query(name, kind.code, &out)
-      exchange(query, answer(query, [kind.record(name)]), &out)
+      var records = [kind.record(name)]
+      if out.fit != nil, ["A", "AAAA"].contains(kind.name) { records += filler(records[0], out.downSize(), &out) }
+      exchange(query, answer(query, records), &out)
       out.cover("type.\(kind.name)")
     }
   } + failures + questions + extensions + zoneChanges
@@ -585,9 +643,10 @@ struct DNSModel: ProtocolModel {
       let first = query(name, 1, &out)
       var second = query(name, 28, &out)
       if second.id == first.id { second.id &+= 1 }
+      let records = [address.record(name), kinds.first { $0.name == "AAAA" }!.record(name)]
       let replies = [
-        answer(first, [address.record(name)]),
-        answer(second, [kinds.first { $0.name == "AAAA" }!.record(name)]),
+        answer(first, [records[0]] + (out.fit == nil ? [] : filler(records[0], out.downSize(), &out))),
+        answer(second, [records[1]] + (out.fit == nil ? [] : filler(records[1], out.downSize(), &out))),
       ]
       send(first, &out)
       send(second, &out)

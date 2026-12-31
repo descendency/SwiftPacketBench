@@ -4,7 +4,7 @@ import SwiftFlowCore
 import SwiftPacketCore
 
 let usage = """
-  Usage: flow-check --profile FILE --count N [--script FILE] [--seed N] [--workers LIST]
+  Usage: flow-check [--profile FILE --count N] [--script FILE] [--incidents FILE] [--seed N] [--workers LIST]
          flow-check flows.pcap flows.jsonl [--workers LIST]
 
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
@@ -36,7 +36,7 @@ struct GeneratedPackets: AsyncSequence, AsyncIteratorProtocol, Sendable {
 
 struct Report: Encodable {
   let workers: Int
-  let flows, editedFlows, packets: Int
+  let flows, editedFlows, partialFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
   /// Known shortcomings of SwiftFlow, with the number of transactions.
@@ -54,7 +54,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
       paths.append(value)
       continue
     }
-    guard ["--profile", "--count", "--script", "--seed", "--workers"].contains(value),
+    guard ["--profile", "--count", "--script", "--incidents", "--seed", "--workers"].contains(value),
       options[value] == nil, let text = values.next()
     else { throw Failure(usage) }
     options[value] = text
@@ -74,6 +74,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
   guard paths.isEmpty || Set(options.keys).isSubset(of: ["--workers"]) else { throw Failure(usage) }
   let profile = try options["--profile"].map { try decoder.decode(FlowProfile.self, from: file($0)) }
   let script = try options["--script"].map { try decoder.decode(FlowScript.self, from: file($0)) }
+  let incidents = try options["--incidents"].map { try decoder.decode(IncidentPlan.self, from: file($0)) }
   guard let count = Int(options["--count"] ?? "0"), let seed = UInt64(options["--seed"] ?? "1")
   else { throw Failure(usage) }
 
@@ -110,7 +111,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
       packets = try await process(reader.packets().defragmented())
     } else {
       let source = GeneratedPackets(
-        stream: try FlowStream(profile: profile, flows: count, script: script, seed: seed),
+        stream: try FlowStream(profile: profile, flows: count, script: script, incidents: incidents, seed: seed),
         verifier: verifier)
       packets = try await process(source.defragmented())
     }
@@ -137,6 +138,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
     reports.append(
       Report(
         workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
+        partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
         edited: verifier.edited, gaps: verifier.gaps,
         seconds: seconds, peakMemoryMiB: peak))

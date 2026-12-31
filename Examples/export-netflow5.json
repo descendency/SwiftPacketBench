@@ -1,0 +1,5 @@
+{
+  "format": "netflow5",
+  "sampling": 10,
+  "idleSeconds": 5
+}

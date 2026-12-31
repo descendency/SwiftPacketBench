@@ -1,0 +1,10 @@
+{
+  "format": "netflow9",
+  "activeSeconds": 5,
+  "idleSeconds": 3,
+  "optionRecords": true,
+  "templateSeconds": 10,
+  "firstTemplateSeconds": 4,
+  "lossPercent": 5,
+  "shortCounters": true
+}

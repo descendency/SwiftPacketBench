@@ -1,0 +1,19 @@
+{
+  "incidents": [
+    {"kind": "harmless.monitoring", "startMicrosecond": 60000000, "count": 300, "everyMicroseconds": 30000000, "service": "web", "targets": 40},
+    {"kind": "harmless.update-check", "startMicrosecond": 90000000, "count": 60, "everyMicroseconds": 120000000, "client": 12},
+    {"kind": "scan.syn", "startMicrosecond": 600000000, "count": 1000, "service": "ssh", "targets": 10},
+    {"kind": "password.guessing", "startMicrosecond": 900000000, "count": 200, "service": "ssh", "targets": 1},
+    {"kind": "beacon.tls", "startMicrosecond": 1800000000, "count": 90, "client": 7},
+    {"kind": "names.generated", "startMicrosecond": 2000000000, "client": 7, "service": "resolver", "targets": 1},
+    {"kind": "accounts.ldap", "startMicrosecond": 2400000000, "client": 7, "service": "ldap", "targets": 1},
+    {"kind": "tickets.service", "startMicrosecond": 2500000000, "client": 7, "service": "kerberos", "targets": 1},
+    {"kind": "sweep.hosts", "startMicrosecond": 2700000000, "count": 250, "targets": 250, "client": 7},
+    {"kind": "shares.program", "startMicrosecond": 3000000000, "count": 4, "client": 7, "service": "smb", "targets": 4},
+    {"kind": "tunnel.dns", "startMicrosecond": 3600000000, "count": 400, "client": 7, "service": "resolver", "targets": 1},
+    {"kind": "upload.tls", "startMicrosecond": 5400000000, "client": 7},
+    {"kind": "harmless.backup", "startMicrosecond": 6000000000, "bytes": 30000000},
+    {"kind": "web.attack", "startMicrosecond": 7200000000, "count": 28, "service": "web", "targets": 1},
+    {"kind": "harmless.wrong-password", "startMicrosecond": 7500000000, "client": 40, "service": "web", "targets": 1}
+  ]
+}

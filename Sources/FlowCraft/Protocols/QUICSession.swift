@@ -107,7 +107,7 @@ struct QUICSession {
     self.out = out
     self.options = options
     version = options.negotiatesVersion ? Self.version2 : options.version
-    host = "host-\(self.out.number(1..<200)).example.test"
+    host = out.site ?? "host-\(self.out.number(1..<200)).example.test"
     limit[0] = options.data
     requestLimit = options.streams
   }

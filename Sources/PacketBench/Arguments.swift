@@ -56,8 +56,13 @@ struct Arguments {
                [--batch-size N] [--in-flight N] [--unfused] (JSON output)
            swift-packet-bench flows --profile FILE --count N [--script FILE] [--seed N]
                [--truth new.jsonl] [--json] [new.pcap]
+               [--exporter FILE [--export new.pcap] [--export-truth new.jsonl]]
+               [--incidents FILE [--labels new.jsonl]] (labelled attacks and look-alikes)
            swift-packet-bench flows --script FILE --packets (list the packets to edit)
            swift-packet-bench flows --protocols (list protocols and their cases)
+           swift-packet-bench flows --incident-kinds (list incidents and their ATT&CK techniques)
+           swift-packet-bench calibrate conn.log new-profile.json [--client ADDRESS]...
+               [--least-percent N] [--json] (a profile with the measured mix of a Zeek log)
            swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng
            swift-packet-bench inspect file.pcap [command ...]
            swift-packet-bench compare before.json after.json [--max-slowdown PERCENT] [--json]

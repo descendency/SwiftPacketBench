@@ -39,6 +39,10 @@ package func runCommand(_ arguments: [String]) async -> Int32 {
       print(try FlowCommand(Array(arguments.dropFirst())).run())
       return 0
     }
+    if arguments.first == "calibrate" {
+      print(try CalibrateCommand(Array(arguments.dropFirst())).run())
+      return 0
+    }
     if arguments.first == "replay" {
       let report = try await Replay.run(Array(arguments.dropFirst()))
       print(try jsonString(report))

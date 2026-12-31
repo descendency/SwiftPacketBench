@@ -1,0 +1,289 @@
+{
+  "clients": 400,
+  "meanGapMicroseconds": 4000,
+  "ipv6Percent": 30,
+  "roundTripMicroseconds": [300, 8000, 25000, 60000, 180000],
+  "services": [
+    {
+      "name": "web",
+      "protocol": "http",
+      "servers": 4,
+      "weight": 40,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        },
+        {
+          "weight": 2,
+          "exchanges": [1, 2],
+          "up": [100, 1000],
+          "down": [100000, 600000, 2000000],
+          "thinkMicroseconds": [1000, 20000]
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [60000, 400000],
+          "down": [100, 1000],
+          "thinkMicroseconds": [1000, 20000]
+        }
+      ],
+      "endings": {
+        "closed": 70,
+        "closedByServer": 15,
+        "reset": 4,
+        "resetByServer": 4,
+        "refused": 3,
+        "unanswered": 2,
+        "abandoned": 2
+      }
+    },
+    {
+      "name": "tls",
+      "protocol": "tls",
+      "servers": 4,
+      "weight": 20,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "ssh",
+      "protocol": "ssh",
+      "servers": 4,
+      "weight": 6,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "redis",
+      "protocol": "redis",
+      "servers": 4,
+      "weight": 10,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "postgres",
+      "protocol": "postgres",
+      "servers": 4,
+      "weight": 6,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "mail",
+      "protocol": "smtp",
+      "servers": 4,
+      "weight": 6,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "smb",
+      "protocol": "smb",
+      "servers": 4,
+      "weight": 6,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "dns",
+      "protocol": "dns",
+      "servers": 4,
+      "weight": 8,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        }
+      ]
+    },
+    {
+      "name": "bulk",
+      "protocol": "opaque",
+      "servers": 4,
+      "weight": 8,
+      "shapes": [
+        {
+          "weight": 5,
+          "exchanges": [1, 2, 6],
+          "up": [50, 400, 3000],
+          "down": [200, 8000, 60000],
+          "thinkMicroseconds": [1000, 50000, 400000]
+        },
+        {
+          "weight": 2,
+          "exchanges": [1, 2],
+          "up": [100, 1000],
+          "down": [100000, 600000, 2000000],
+          "thinkMicroseconds": [1000, 20000]
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [60000, 400000],
+          "down": [100, 1000],
+          "thinkMicroseconds": [1000, 20000]
+        }
+      ],
+      "endings": {
+        "closed": 70,
+        "closedByServer": 15,
+        "reset": 4,
+        "resetByServer": 4,
+        "refused": 3,
+        "unanswered": 2,
+        "abandoned": 2
+      }
+    }
+  ],
+  "paths": [
+    {
+      "name": "clean",
+      "weight": 10
+    },
+    {
+      "name": "lossy",
+      "weight": 20,
+      "lossPercent": 2
+    },
+    {
+      "name": "lossy at the server",
+      "weight": 10,
+      "lossPercent": 3,
+      "capture": "server",
+      "timestamps": true
+    },
+    {
+      "name": "bursts",
+      "weight": 10,
+      "lossPercent": 3,
+      "lossRun": 3,
+      "capture": "middle",
+      "congestion": "reno"
+    },
+    {
+      "name": "old stack",
+      "weight": 8,
+      "lossPercent": 2,
+      "selectiveAcknowledgment": false,
+      "windowScale": false,
+      "congestion": "reno",
+      "segmentSize": 536
+    },
+    {
+      "name": "congested link",
+      "weight": 10,
+      "kilobitsPerSecond": 20000,
+      "queuePackets": 30
+    },
+    {
+      "name": "congested link with marks",
+      "weight": 8,
+      "kilobitsPerSecond": 20000,
+      "queuePackets": 60,
+      "ecn": true,
+      "timestamps": true
+    },
+    {
+      "name": "disorder",
+      "weight": 8,
+      "reorderPercent": 3,
+      "reorderMicroseconds": 4000,
+      "duplicatePercent": 1
+    },
+    {
+      "name": "slow reader",
+      "weight": 6,
+      "receiveBuffer": 32768,
+      "readKilobitsPerSecond": 600,
+      "lossPercent": 0.5
+    },
+    {
+      "name": "slow reader with byte probes",
+      "weight": 4,
+      "receiveBuffer": 32768,
+      "readKilobitsPerSecond": 300,
+      "windowProbe": "byte"
+    },
+    {
+      "name": "half close",
+      "weight": 5,
+      "closing": "half",
+      "lossPercent": 1
+    },
+    {
+      "name": "simultaneous close",
+      "weight": 4,
+      "closing": "simultaneous",
+      "lossPercent": 1,
+      "capture": "server"
+    },
+    {
+      "name": "fast open",
+      "weight": 5,
+      "fastOpen": true,
+      "lossPercent": 1
+    },
+    {
+      "name": "quiet",
+      "weight": 4,
+      "keepAliveMicroseconds": 150000
+    },
+    {
+      "name": "missed by the capture",
+      "weight": 6,
+      "captureLossPercent": 0.5,
+      "lossPercent": 0.5
+    }
+  ]
+}

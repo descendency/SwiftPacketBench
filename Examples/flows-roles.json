@@ -1,0 +1,883 @@
+{
+  "ipv6Percent": 20,
+  "roundTripMicroseconds": {
+    "percentiles": [0, 25, 50, 75, 95, 100],
+    "values": [200, 500, 2000, 20000, 80000, 250000]
+  },
+  "about": "An office of 640 hosts over a day. The numbers are estimates, not measurements.",
+  "clients": 640,
+  "meanGapMicroseconds": 4300000,
+  "utcOffsetMinutes": -300,
+  "services": [
+    {
+      "name": "web",
+      "protocol": "http",
+      "servers": 40,
+      "weight": 1500,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true,
+      "endings": {
+        "closed": 900,
+        "closedByServer": 60,
+        "reset": 15,
+        "resetByServer": 10,
+        "refused": 8,
+        "unanswered": 5,
+        "abandoned": 2
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 85
+        }
+      ],
+      "visit": {
+        "connections": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [1, 3, 8, 25]
+        },
+        "gapMicroseconds": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [500, 20000, 300000, 2000000]
+        },
+        "sameServerPercent": 40
+      },
+      "popularity": {
+        "percentiles": [0, 50, 90, 100],
+        "values": [1, 3, 20, 200]
+      }
+    },
+    {
+      "name": "secure-web",
+      "protocol": "tls",
+      "servers": 40,
+      "weight": 2700,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true,
+      "endings": {
+        "closed": 900,
+        "closedByServer": 60,
+        "reset": 15,
+        "resetByServer": 10,
+        "refused": 8,
+        "unanswered": 5,
+        "abandoned": 2
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 85
+        }
+      ],
+      "visit": {
+        "connections": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [1, 3, 8, 25]
+        },
+        "gapMicroseconds": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [500, 20000, 300000, 2000000]
+        },
+        "sameServerPercent": 40
+      },
+      "popularity": {
+        "percentiles": [0, 50, 90, 100],
+        "values": [1, 3, 20, 200]
+      }
+    },
+    {
+      "name": "h2",
+      "protocol": "h2",
+      "servers": 40,
+      "weight": 250,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true,
+      "endings": {
+        "closed": 900,
+        "closedByServer": 60,
+        "reset": 15,
+        "resetByServer": 10,
+        "refused": 8,
+        "unanswered": 5,
+        "abandoned": 2
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 85
+        }
+      ],
+      "visit": {
+        "connections": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [1, 3, 8, 25]
+        },
+        "gapMicroseconds": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [500, 20000, 300000, 2000000]
+        },
+        "sameServerPercent": 40
+      },
+      "popularity": {
+        "percentiles": [0, 50, 90, 100],
+        "values": [1, 3, 20, 200]
+      }
+    },
+    {
+      "name": "quic",
+      "protocol": "quic",
+      "servers": 40,
+      "weight": 250,
+      "shapes": [
+        {
+          "weight": 80,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 6, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [0, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 4000, 60000, 900000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        },
+        {
+          "weight": 1,
+          "exchanges": [1, 2],
+          "up": [100, 2000],
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [1000000, 5000000, 20000000]
+          },
+          "thinkMicroseconds": [1000, 2000]
+        }
+      ],
+      "external": true,
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 85
+        }
+      ],
+      "visit": {
+        "connections": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [1, 3, 8, 25]
+        },
+        "gapMicroseconds": {
+          "percentiles": [0, 50, 90, 100],
+          "values": [500, 20000, 300000, 2000000]
+        },
+        "sameServerPercent": 40
+      },
+      "popularity": {
+        "percentiles": [0, 50, 90, 100],
+        "values": [1, 3, 20, 200]
+      }
+    },
+    {
+      "name": "resolver",
+      "protocol": "dns",
+      "servers": 3,
+      "weight": 5000,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 90, 100],
+            "values": [1, 1, 3]
+          },
+          "up": [0, 0],
+          "down": [0, 0],
+          "thinkMicroseconds": [1000, 100000]
+        }
+      ]
+    },
+    {
+      "name": "smb",
+      "protocol": "smb",
+      "servers": 4,
+      "weight": 220,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 10, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [100, 20000, 1000000, 30000000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [100, 20000, 1000000, 8000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 60
+        },
+        {
+          "service": "kerberos",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "kerberos",
+      "protocol": "kerberos",
+      "servers": 2,
+      "weight": 300,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 1],
+          "up": [0, 0],
+          "down": [0, 0],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
+    },
+    {
+      "name": "ldap",
+      "protocol": "ldap",
+      "servers": 4,
+      "weight": 300,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 90, 100],
+            "values": [1, 3, 30]
+          },
+          "up": [10, 100],
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 2000, 60000, 2000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "imap",
+      "protocol": "imap",
+      "servers": 4,
+      "weight": 20,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 4, 20]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 4000, 90000, 8000000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 8000, 120000, 8000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 94,
+        "reset": 2,
+        "refused": 3,
+        "unanswered": 1
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "smtp",
+      "protocol": "smtp",
+      "servers": 4,
+      "weight": 60,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 4, 20]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 4000, 90000, 8000000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 8000, 120000, 8000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 50000, 1000000, 15000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 94,
+        "reset": 2,
+        "refused": 3,
+        "unanswered": 1
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "ssh",
+      "protocol": "ssh",
+      "servers": 10,
+      "weight": 40,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 1],
+          "up": {
+            "percentiles": [0, 90, 100],
+            "values": [100, 20000, 2000000]
+          },
+          "down": {
+            "percentiles": [0, 90, 100],
+            "values": [20, 20000, 3000000]
+          },
+          "thinkMicroseconds": [100000, 20000000]
+        }
+      ],
+      "endings": {
+        "closed": 90,
+        "reset": 4,
+        "resetByServer": 2,
+        "refused": 3,
+        "unanswered": 1
+      },
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "mysql",
+      "protocol": "mysql",
+      "servers": 4,
+      "weight": 80,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
+        }
+      ],
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "postgres",
+      "protocol": "postgres",
+      "servers": 4,
+      "weight": 80,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
+        }
+      ],
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "redis",
+      "protocol": "redis",
+      "servers": 4,
+      "weight": 120,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 5, 30, 150]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [10, 200, 2000, 20000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [20, 800, 20000, 300000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ntp",
+      "protocol": "ntp",
+      "servers": 4,
+      "weight": 200,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 1, 2]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 400000, 5000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "syslog",
+      "protocol": "syslog",
+      "servers": 4,
+      "weight": 300,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 10, 60]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "sip",
+      "protocol": "sip",
+      "servers": 4,
+      "weight": 60,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 3, 8]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ],
+      "before": [
+        {
+          "service": "resolver",
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "name": "tacacs",
+      "protocol": "tacacs",
+      "servers": 4,
+      "weight": 20,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 1],
+          "up": [10, 100],
+          "down": [10, 100],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
+    },
+    {
+      "name": "modbus",
+      "protocol": "modbus",
+      "servers": 4,
+      "weight": 20,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 20, 100, 300]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 100000, 1000000, 2000000]
+          }
+        }
+      ]
+    },
+    {
+      "name": "coap",
+      "protocol": "coap",
+      "servers": 40,
+      "weight": 80,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 1, 4, 12]
+          },
+          "up": [10, 100],
+          "down": [10, 1000],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 200000, 3000000, 20000000]
+          }
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "name": "workstations",
+      "clients": 500,
+      "weight": 70,
+      "hours": [2, 1, 1, 1, 1, 3, 10, 40, 90, 100, 95, 90, 70, 85, 95, 90, 80, 55, 25, 12, 8, 6, 4, 3],
+      "activity": {
+        "percentiles": [0, 50, 90, 100],
+        "values": [1, 4, 12, 60]
+      },
+      "services": {
+        "web": 400,
+        "secure-web": 900,
+        "h2": 300,
+        "quic": 300,
+        "resolver": 600,
+        "smb": 300,
+        "kerberos": 0,
+        "ldap": 60,
+        "imap": 150,
+        "smtp": 40,
+        "ssh": 0,
+        "mysql": 0,
+        "postgres": 0,
+        "redis": 0,
+        "ntp": 20,
+        "syslog": 0,
+        "sip": 0,
+        "tacacs": 0,
+        "modbus": 0,
+        "coap": 0
+      }
+    },
+    {
+      "name": "servers",
+      "clients": 20,
+      "weight": 15,
+      "hours": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "services": {
+        "web": 0,
+        "secure-web": 0,
+        "h2": 0,
+        "quic": 0,
+        "resolver": 200,
+        "smb": 0,
+        "kerberos": 0,
+        "ldap": 150,
+        "imap": 0,
+        "smtp": 0,
+        "ssh": 0,
+        "mysql": 300,
+        "postgres": 300,
+        "redis": 400,
+        "ntp": 20,
+        "syslog": 300,
+        "sip": 0,
+        "tacacs": 0,
+        "modbus": 0,
+        "coap": 0
+      }
+    },
+    {
+      "name": "phones",
+      "clients": 60,
+      "weight": 5,
+      "hours": [2, 1, 1, 1, 1, 3, 10, 40, 90, 100, 95, 90, 70, 85, 95, 90, 80, 55, 25, 12, 8, 6, 4, 3],
+      "services": {
+        "web": 0,
+        "secure-web": 0,
+        "h2": 0,
+        "quic": 0,
+        "resolver": 10,
+        "smb": 0,
+        "kerberos": 0,
+        "ldap": 0,
+        "imap": 0,
+        "smtp": 0,
+        "ssh": 0,
+        "mysql": 0,
+        "postgres": 0,
+        "redis": 0,
+        "ntp": 5,
+        "syslog": 0,
+        "sip": 100,
+        "tacacs": 0,
+        "modbus": 0,
+        "coap": 0
+      }
+    },
+    {
+      "name": "administrators",
+      "clients": 5,
+      "weight": 3,
+      "hours": [2, 1, 1, 1, 1, 3, 10, 40, 90, 100, 95, 90, 70, 85, 95, 90, 80, 55, 25, 12, 8, 6, 4, 3],
+      "services": {
+        "web": 0,
+        "secure-web": 60,
+        "h2": 0,
+        "quic": 0,
+        "resolver": 0,
+        "smb": 0,
+        "kerberos": 0,
+        "ldap": 0,
+        "imap": 0,
+        "smtp": 0,
+        "ssh": 100,
+        "mysql": 0,
+        "postgres": 0,
+        "redis": 0,
+        "ntp": 0,
+        "syslog": 0,
+        "sip": 0,
+        "tacacs": 60,
+        "modbus": 0,
+        "coap": 0
+      }
+    },
+    {
+      "name": "devices",
+      "clients": 55,
+      "weight": 7,
+      "hours": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "services": {
+        "web": 0,
+        "secure-web": 0,
+        "h2": 0,
+        "quic": 0,
+        "resolver": 0,
+        "smb": 0,
+        "kerberos": 0,
+        "ldap": 0,
+        "imap": 0,
+        "smtp": 0,
+        "ssh": 0,
+        "mysql": 0,
+        "postgres": 0,
+        "redis": 0,
+        "ntp": 20,
+        "syslog": 60,
+        "sip": 0,
+        "tacacs": 0,
+        "modbus": 80,
+        "coap": 100
+      }
+    }
+  ]
+}
