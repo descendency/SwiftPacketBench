@@ -7,6 +7,9 @@ struct FlowCommand {
   private var script: URL?
   private var truth: URL?
   private var output: URL?
+  private var export: URL?
+  private var exporter: URL?
+  private var exportTruth: URL?
   private var count = 0
   private var seed: UInt64 = 1
   private var json = false
@@ -33,6 +36,9 @@ struct FlowCommand {
       case "--profile": profile = URL(fileURLWithPath: try text(argument))
       case "--script": script = URL(fileURLWithPath: try text(argument))
       case "--truth": truth = URL(fileURLWithPath: try text(argument))
+      case "--export": export = URL(fileURLWithPath: try text(argument))
+      case "--exporter": exporter = URL(fileURLWithPath: try text(argument))
+      case "--export-truth": exportTruth = URL(fileURLWithPath: try text(argument))
       case "--count":
         guard let value = Int(try text(argument)), (1...1_000_000_000).contains(value) else {
           throw UsageError("--count requires 1 to 1,000,000,000 flows")
@@ -53,7 +59,11 @@ struct FlowCommand {
     if mode == .generate {
       guard profile != nil || script != nil else { throw UsageError("flows needs --profile or --script") }
       guard (profile != nil) == (count > 0) else { throw UsageError("Use --profile and --count together") }
-      if let output, output == truth { throw UsageError("The capture and truth paths must differ") }
+      let files = [output, truth, export, exportTruth].compactMap { $0?.standardizedFileURL }
+      guard Set(files).count == files.count else { throw UsageError("The output paths must differ") }
+      guard exporter != nil || export == nil && exportTruth == nil else {
+        throw UsageError("--export and --export-truth need --exporter")
+      }
     }
   }
 
@@ -74,14 +84,23 @@ struct FlowCommand {
     let stream = try FlowStream(
       profile: Self.read(FlowProfile.self, profile), flows: count,
       script: Self.read(FlowScript.self, script), seed: seed)
-    let summary = try FlowCapture.write(stream, to: output, truth: truth)
+    let summary = try FlowCapture.write(
+      stream, to: output, truth: truth,
+      exporter: Self.read(ExportSettings.self, exporter).map { try FlowExporter($0) }, export: export,
+      exportTruth: exportTruth)
     if json { return try jsonString(summary) }
     var lines = [
       "\(summary.flows) flows, \(summary.packets) packets, \(summary.frameBytes) frame bytes, "
         + "at most \(summary.peakOpenFlows) open together"
     ]
-    if !summary.coverage.isEmpty { lines.append("Behaviour coverage:") }
-    for row in summary.coverage {
+    if let export = summary.export {
+      lines.append(
+        "\(export.records) exported records in \(export.messages) messages, \(export.lostMessages) of them lost, "
+          + "\(export.skippedPackets) packets without a record")
+    }
+    let rows = summary.coverage + (summary.export?.coverage ?? [])
+    if !rows.isEmpty { lines.append("Behaviour coverage:") }
+    for row in rows {
       let name = row.protocol.padding(toLength: 12, withPad: " ", startingAt: 0)
       guard let percent = row.percent else {
         lines.append("  \(name) \(row.flows) flows, sample exchange only")

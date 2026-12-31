@@ -1,0 +1,8 @@
+{
+  "format": "ipfix",
+  "bidirectional": true,
+  "optionRecords": true,
+  "activeSeconds": 5,
+  "idleSeconds": 3,
+  "cacheFlows": 60
+}

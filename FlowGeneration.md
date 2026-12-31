@@ -135,6 +135,35 @@ Paths have limits:
 - A path never loses more than three copies of one segment by chance, so every connection completes. Only `cut` ends one early.
 - Random capture loss spares SYN, FIN and RST.
 
+## Flow records
+
+An exporter can watch the generated packets like a router or probe, and send NetFlow 5, NetFlow 9 or IPFIX to a collector.
+
+```sh
+"$bench" flows --profile Examples/flows-office.json --count 5000 --exporter Examples/export-ipfix.json \
+  --export export.pcap --export-truth export.jsonl flows.pcap
+```
+
+`export.pcap` holds the messages. Each line of `export.jsonl` is one flow record as the collector should read it, with `lost` if its message never arrived. The capture itself stays unchanged.
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `netflow5`, `netflow9` or `ipfix` |
+| `transport`, `container` | `udp` or `tcp`, and `messages` for an IPFIX file instead of packets |
+| `exporter`, `collector`, `port`, `domain` | Addresses, port and the exporter's number for itself |
+| `activeSeconds`, `idleSeconds`, `closeSeconds` | When a record ends: 60 seconds after its start, 15 after its last packet, or 1 after FIN or RST |
+| `cacheFlows` | Flows that fit in memory. The one that has been quiet for longest leaves early |
+| `sampling` | Count only every packet with this distance |
+| `bidirectional` | One record for both directions |
+| `applicationNames`, `shortCounters` | Fields of variable length, and counters of four bytes |
+| `optionRecords` | Records about sampling, interfaces and the exporter |
+| `templateSeconds`, `firstTemplateSeconds` | How often templates are repeated, and how late the first ones are |
+| `lossPercent` | Messages that never arrive |
+
+The exporter checks its timeouts once per second. A record ends with FIN once both directions have closed, or with FIN in its own direction if it has only one. Later fragments have no ports, so they form records with port 0. Octets count from the IP header on.
+
+The list has 40 behaviours of flow export, and the five examples generate 30 (75.0%). Not generated are sFlow, SCTP, TLS, changed templates, structured lists, type information, anonymized records, random and hash sampling, and mediators. Over TCP all messages stay in memory until the end.
+
 ## Scripted connections
 
 A script describes connections exactly. See [flows-script.json](Examples/flows-script.json).
@@ -161,10 +190,13 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 [CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
+[FlowExport.py](Tools/FlowExport.py) meters the capture again, decodes every flow message, and compares both with the expected records. The package `netflow` reads the same messages as a second opinion, except for those with fields of variable length.
+
 ```sh
 python3 -m venv /tmp/spb-check
-/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap
+/tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap netflow
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowExport.py "$bench"
 ```
 
 `flow-check` feeds the generator straight into SwiftFlow, or reads a capture with its truth file, and compares every flow and transaction.
@@ -222,7 +254,7 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 27 | Databases: Redis, MySQL, PostgreSQL | Done |
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Done |
 | 29 | TCP loss, retransmission and congestion | Done |
-| 30 | IPFIX and NetFlow records | Planned |
+| 30 | IPFIX and NetFlow records | Done |
 | 31 | Calibration with public flow data, host roles and linked flows | Planned |
 | 32 | Labelled anomalies for offline tests | Planned |
 | 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs |

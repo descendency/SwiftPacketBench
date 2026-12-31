@@ -5,14 +5,22 @@ public enum FlowCapture {
   public struct Summary: Codable, Equatable, Sendable {
     public let flows, packets, frameBytes, peakOpenFlows: Int
     public let coverage: [BehaviourCoverage.Row]
+    public var export: FlowExporter.Summary?
   }
 
   /// The first timestamp of every capture, 14 November 2023 at 22:13:20 UTC.
   public static let epochSeconds: UInt64 = 1_700_000_000
 
   /// Files must be new. Without a capture, the packets are only generated and counted.
-  public static func write(_ stream: FlowStream, to capture: URL?, truth: URL?) throws -> Summary {
+  /// An exporter sees every packet and writes its messages and records to files of its own.
+  public static func write(
+    _ stream: FlowStream, to capture: URL?, truth: URL?, exporter: FlowExporter? = nil,
+    export: URL? = nil, exportTruth: URL? = nil
+  ) throws -> Summary {
     var stream = stream
+    var exporter = exporter
+    var messages = try export.map { try NewFile($0) }
+    var records = try exportTruth.map { try NewFile($0) }
     var packets = try capture.map { try NewFile($0) }
     var flows = try truth.map { try NewFile($0) }
     let encoder = JSONEncoder()
@@ -21,8 +29,10 @@ public enum FlowCapture {
       [UInt8(value & 255), UInt8(value >> 8 & 255), UInt8(value >> 16 & 255), UInt8(value >> 24)]
     }
     // PCAP 2.4 with microseconds and Ethernet frames.
-    try packets?.append(
-      little(0xa1b2_c3d4) + [2, 0, 4, 0] + little(0) + little(0) + little(262_144) + little(1))
+    let header = little(0xa1b2_c3d4) + [2, 0, 4, 0] + little(0) + little(0) + little(262_144) + little(1)
+    try packets?.append(header)
+    let isPlain = exporter?.settings.container == .messages
+    if !isPlain { try messages?.append(header) }
     var flowCount = 0
     var bytes = 0
     func drain() throws {
@@ -32,24 +42,44 @@ public enum FlowCapture {
       }
       stream.finished.removeAll(keepingCapacity: true)
     }
-    while let packet = try stream.next() {
+    func write(_ packet: GeneratedPacket, to file: inout NewFile?) throws {
       let seconds = epochSeconds + packet.microsecond / 1_000_000
       guard let seconds = UInt32(exactly: seconds) else {
         throw FlowError("The capture passes the end of PCAP time in 2106")
       }
-      try packets?.append(
+      try file?.append(
         little(seconds) + little(UInt32(packet.microsecond % 1_000_000))
           + little(UInt32(packet.bytes.count)) + little(UInt32(packet.originalLength)))
-      try packets?.append(packet.bytes)
+      try file?.append(packet.bytes)
+    }
+    func drainExport() throws {
+      guard exporter != nil else { return }
+      for packet in exporter!.output {
+        if isPlain { try messages?.append(packet.bytes) } else { try write(packet, to: &messages) }
+      }
+      for record in exporter!.exported where records != nil {
+        try records?.append(Array(encoder.encode(record)) + [10])
+      }
+      exporter!.output.removeAll(keepingCapacity: true)
+      exporter!.exported.removeAll(keepingCapacity: true)
+    }
+    while let packet = try stream.next() {
+      try write(packet, to: &packets)
       bytes += packet.originalLength
+      exporter?.observe(packet)
+      try drainExport()
       if !stream.finished.isEmpty { try drain() }
     }
     try drain()
+    try exporter?.finish()
+    try drainExport()
+    try messages?.close()
+    try records?.close()
     try packets?.close()
     try flows?.close()
     return Summary(
       flows: flowCount, packets: stream.packetCount, frameBytes: bytes,
-      peakOpenFlows: stream.peakOpenFlows, coverage: stream.coverage.rows)
+      peakOpenFlows: stream.peakOpenFlows, coverage: stream.coverage.rows, export: exporter?.summary)
   }
 
   private struct NewFile {

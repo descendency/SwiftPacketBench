@@ -208,6 +208,8 @@ public struct BehaviourCoverage: Sendable {
       let known =
         name == NetworkPath.coverageName
         ? NetworkPath.behaviours.map(\.name)
+        : name == ExportSettings.coverageName
+        ? ExportSettings.behaviours.map(\.name)
         : (try? ProtocolCatalog.model(name).behaviours.map(\.name)) ?? []
       let missing = known.filter { seen[name]?[$0] == nil }
       let covered = known.count - missing.count

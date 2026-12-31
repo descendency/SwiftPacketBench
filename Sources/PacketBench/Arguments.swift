@@ -56,6 +56,7 @@ struct Arguments {
                [--batch-size N] [--in-flight N] [--unfused] (JSON output)
            swift-packet-bench flows --profile FILE --count N [--script FILE] [--seed N]
                [--truth new.jsonl] [--json] [new.pcap]
+               [--exporter FILE [--export new.pcap] [--export-truth new.jsonl]]
            swift-packet-bench flows --script FILE --packets (list the packets to edit)
            swift-packet-bench flows --protocols (list protocols and their cases)
            swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng
