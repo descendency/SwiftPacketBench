@@ -375,7 +375,12 @@ struct KerberosModel: ProtocolModel {
     },
     Recipe("login.armored", 20, ends: false) { out in
       func armor(_ out: inout ConversationBuilder) -> [UInt8] {
-        DER.context(0, DER.sequence(
+        // The proof with the ticket of the machine, whose key protects the login of the user.
+        let machine = DER.sequence(
+          DER.context(0, DER.integer(1)),
+          DER.context(1, DER.tlv(4, request(.ticketGranter, size: ticketSize(out), &out.rng))))
+        return DER.context(0, DER.sequence(
+          DER.context(0, machine),
           DER.context(1, DER.sequence(DER.context(0, DER.integer(16)), DER.context(1, DER.tlv(4, out.rng.bytes(12))))),
           DER.context(2, encrypted(18, 300, &out.rng))))
       }

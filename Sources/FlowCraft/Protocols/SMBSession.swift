@@ -383,7 +383,8 @@ struct SMBSession {
     let guid = out.rng.bytes(16)
     var body = le(UInt16(65)) + le(UInt16(1)) + le(dialect) + le(UInt16(contexts.isEmpty ? 0 : 3)) + guid
     let large: UInt32 = dialect >= 0x0210 ? 1 << 23 : 1 << 16
-    let capabilities: UInt32 = dialect >= 0x0300 ? 0x2f : dialect == 0x0210 ? 7 : 1
+    // Version 3.1.1 names its cipher in a context instead of the bit for encryption.
+    let capabilities: UInt32 = dialect >= 0x0311 ? 0x2f : dialect >= 0x0300 ? 0x6f : dialect == 0x0210 ? 7 : 1
     accepted = le(capabilities) + guid + le(UInt16(1)) + le(dialect)
     body += le(capabilities) + le(large) + le(large) + le(large)
     body += le(Self.time) + le(UInt64(0)) + le(UInt16(128)) + le(UInt16(blob.count))

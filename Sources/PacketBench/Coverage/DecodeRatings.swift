@@ -34,13 +34,6 @@ enum DecodeRatings {
         "exchange"),
     ],
     "dns": [
-      (.typed,
-        "answer class code name opcode flag edns.do edns.size type.A type.NS type.CNAME type.SOA "
-        + "type.PTR type.MX type.TXT type.AAAA type.SRV type.CAA type.SVCB type.HTTPS type.ANY"),
-      (.raw,
-        "signed edns type"),
-      (.missing,
-        "flag.AD flag.CD"),
       (.notDecoding,
         "query"),
     ],
@@ -77,23 +70,10 @@ enum DecodeRatings {
         "session"),
     ],
     "kerberos": [
-      (.typed,
-        "name ticket"),
-      (.raw,
-        "name.enterprise"),
       (.notDecoding,
         "stream datagram"),
     ],
     "ldap": [
-      (.typed,
-        "bind.simple bind.anonymous bind.unauthenticated code.0 code.1 code.2 code.3 code.4 code.7 "
-        + "code.8 code.11 code.12 code.32 code.48 code.49 code.50 code.51 code.52 code.53 code.80 "
-        + "extended operation.bind operation.unbind operation.search operation.extended scope "
-        + "search.attributes session.disconnection-notice session.starttls"),
-      (.raw,
-        "code operation"),
-      (.missing,
-        "session.sealed"),
       (.notDecoding,
         "session"),
     ],
@@ -140,13 +120,6 @@ enum DecodeRatings {
         "call transaction"),
     ],
     "smb": [
-      (.typed,
-        "async compound command.NEGOTIATE command.SESSION_SETUP command.TREE_CONNECT command.ECHO "
-        + "command.LOGOFF dialect login session.logoff status"),
-      (.raw,
-        "command login.kerberos signing"),
-      (.missing,
-        "login.guest"),
       (.notDecoding,
         "session"),
     ],

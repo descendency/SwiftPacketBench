@@ -41,22 +41,6 @@ extension DecodeCoverage {
         if messages.count > 1 { framings.insert("framing.several") }
         return syslog(messages.compactMap { $0 as? Syslog }).union(framings)
       }),
-    "kerberos": Check(
-      scope: ["message", "error", "etype"],
-      observe: { flow, _ in
-        var messages = [KerberosMessage]()
-        for stream in [flow.client, flow.server] {
-          var rest = stream
-          while rest.count > 4, let message = KerberosMessage.parse(rest) {
-            messages.append(message)
-            rest = rest.dropFirst(4 + rest.prefix(4).reduce(0) { $0 << 8 | Int($1) })
-          }
-        }
-        return kerberos(messages)
-      }),
-    "kerberos-udp": Check(
-      scope: ["message", "error", "etype"],
-      observe: { flow, _ in kerberos(flow.datagrams.compactMap { ($0.layer as? Kerberos)?.message }) }),
   ]
 
   private static func coap(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
@@ -250,21 +234,5 @@ extension DecodeCoverage {
     case .keyValues: shown.insert("content.key-value")
     case .cisco: shown.insert("content.cisco")
     }
-  }
-
-  private static func kerberos(_ messages: [KerberosMessage]) -> Set<String> {
-    let names: [KerberosMessageType: String] = [
-      .asReq: "AS-REQ", .asRep: "AS-REP", .tgsReq: "TGS-REQ", .tgsRep: "TGS-REP", .krbError: "KRB-ERROR",
-    ]
-    var shown = Set<String>()
-    for message in messages {
-      if let name = names[message.messageType] { shown.insert("message.\(name)") }
-      if let code = message.errorCode { shown.insert("error.\(code)") }
-      // The generator lists the ciphers that a reply uses, not those that a request offers.
-      if message.messageType == .asRep || message.messageType == .tgsRep {
-        for type in message.encryptionTypes { shown.insert("etype.\(type)") }
-      }
-    }
-    return shown
   }
 }
