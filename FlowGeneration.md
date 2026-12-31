@@ -89,7 +89,7 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 
 ## Profiles
 
-[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every case of the models with a behaviour list. The weights and sizes in both files are estimates and not measurements of a real network.
+[flows-office.json](Examples/flows-office.json) mixes all models with common cases first. [flows-coverage.json](Examples/flows-coverage.json) walks through every case of the models with a behaviour list. The weights and sizes in both files are estimates. [flows-browsing.json](Examples/flows-browsing.json) comes from [measured flows](#measured-traffic), and [flows-roles.json](Examples/flows-roles.json) has [groups of hosts and linked flows](#hosts-and-linked-flows).
 
 | Field | Meaning |
 | --- | --- |
@@ -104,6 +104,58 @@ jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > k
 | `cases` | New weights for single cases. Zero removes a case |
 
 A distribution is a list of evenly spaced percentiles, or an object with `percentiles` and `values`. A released client port rests for two minutes. The command stops with an error if a client runs out of ports. DHCP fixes the client port, so its clients take turns, and a profile needs more clients than DHCP flows in two minutes.
+
+## Hosts and linked flows
+
+Without further settings all clients are alike and every flow stands alone. [flows-roles.json](Examples/flows-roles.json) models an office of 640 hosts over a day with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `roles` | Groups of clients with a `name`, `clients` and `weight`. `services` gives new weights to services, and `activity` spreads the flows over the clients of the group |
+| `hours` | 24 weights for the hours of the day, for the profile or for one role. The average rate over a day stays as given |
+| `utcOffsetMinutes` | The local time of `hours`. Captures start at 22:13 UTC |
+| `popularity` | In a service, spreads the flows over its servers |
+| `before` | In a service, flows that prepare a connection: another `service`, a `percent`, and `waitMicroseconds` |
+| `visit` | In a service, further `connections` that belong to the first, their `gapMicroseconds`, and `sameServerPercent` |
+
+A DNS service in `before` looks up the server. The answer holds its address, the connection starts after it arrives, and HTTP and TLS use the name from the lookup. A visit has its own number in `visit` of the truth file, and `part` says `lookup`, `before`, `first` or `further`. `role` names the group. Linked flows come in addition to `--count`.
+
+Lookups are single A or AAAA questions. Clients keep no cache, so `percent` stands for how often they must ask. Names in Kerberos tickets and SMB paths do not follow the lookup.
+
+## Measured traffic
+
+`calibrate` reads a `conn.log` of Zeek, as text or JSON, and writes a profile with the same mix.
+
+```sh
+"$bench" calibrate conn.log profile.json --client 10.0.0.0/8
+"$bench" flows --profile profile.json --count 5000 --truth flows.jsonl flows.pcap
+python3 Tools/CheckCalibration.py conn.log flows.jsonl --client 10.0.0.0/8
+```
+
+The profile holds only weights and percentiles, and no addresses or names. It covers services, ports, endings, bytes in both directions, durations, gaps between flows, servers and clients by activity, lookups before web connections, and connections that start within a second of each other. Hours of the day need at least 23 hours of data.
+
+Three fields of a shape carry the measured values: `clientBytes`, `serverBytes` and `durationMicroseconds`. The generator then picks cases that fit, fills bodies, cookies and names up to the size, and stretches pauses. A long quiet connection sends a keep-alive probe every 45 seconds, as browsers do.
+
+[CheckCalibration.py](Tools/CheckCalibration.py) shares no code with the calibration. It prints the Kolmogorov-Smirnov distance of each distribution: the largest difference between the cumulative shares, from 0 to 1. As a yardstick it compares one half of the source with the other. These are the results for three captures of normal traffic from the [Stratosphere Laboratory](https://www.stratosphereips.org/datasets-overview):
+
+| Capture | Flows | Distributions | Median distance | Median between halves | Largest distance |
+| --- | --- | --- | --- | --- | --- |
+| CTU-Normal-33, a person on Windows 7 | 4,494 | 18 | 0.027 | 0.034 | 0.219, bytes from QUIC servers |
+| CTU-Normal-22, scripted visits on Linux | 75,172 | 14 | 0.020 | 0.008 | 0.172, bytes of DNS queries |
+| CTU-Normal-20, scripted visits on Windows | 18,838 | 14 | 0.034 | 0.010 | 0.080, duration of TLS |
+
+The average volume of a flow depends on a few very large downloads, so short runs miss it: these reached 36% to 66% of the source. In 79,000 flows from CTU-Normal-20 it came within 9% for each service.
+
+[flows-browsing.json](Examples/flows-browsing.json) comes from the first of them. The dataset itself is not part of this repository.
+
+The method has limits:
+
+- `conn.log` does not count requests. The profile assumes one for each 800 bytes from the client.
+- Only a refused connection shows the round trip. With fewer than 30 of them the profile uses estimates.
+- A lookup counts as linked if it ended up to one second before the connection. In busy data this also finds pairs by chance.
+- Sizes and durations are related only through groups of flows with similar downloads.
+- ICMP, DHCP and services with fewer than one in 1,000 flows are left out. Multicast becomes unicast.
+- Unknown services become plain bytes.
 
 ## Lossy networks
 
@@ -190,6 +242,8 @@ Each line of the truth file is one flow: addresses, ports, packets and bytes in 
 
 [CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
+[FlowLinks.py](Tools/FlowLinks.py) reads what lies between flows. Each looked-up connection must go to an address from the answer, start after it and use the same name. The shares of links, roles and services must agree with the profile within the range of chance.
+
 [FlowExport.py](Tools/FlowExport.py) meters the capture again, decodes every flow message, and compares both with the expected records. The package `netflow` reads the same messages as a second opinion, except for those with fields of variable length.
 
 ```sh
@@ -197,6 +251,7 @@ python3 -m venv /tmp/spb-check
 /tmp/spb-check/bin/python -m pip install h11 dnspython cryptography scapy==2.8.0 h2 pylsqpack hiredis pymysql aiocoap netflow
 /tmp/spb-check/bin/python -B Tools/CheckFlows.py "$bench"
 /tmp/spb-check/bin/python -B Tools/FlowExport.py "$bench"
+/tmp/spb-check/bin/python -B Tools/FlowLinks.py "$bench"
 ```
 
 `flow-check` feeds the generator straight into SwiftFlow, or reads a capture with its truth file, and compares every flow and transaction.
@@ -239,8 +294,7 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 
 - Only TCP connections with a `path` lose packets or react to congestion.
 - A flow has one client and one server. There is no multicast or broadcast, and IPv6 datagrams are never fragmented.
-- Flows are independent, apart from DNS over TCP after a truncated answer. A web request does not follow its DNS lookup.
-- Host roles, daily cycles and measured distributions are not modelled.
+- Hosts keep no state between visits, such as a DNS cache or a Kerberos ticket.
 
 ## Roadmap
 
@@ -255,6 +309,6 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 28 | Infrastructure and devices: NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP | Done |
 | 29 | TCP loss, retransmission and congestion | Done |
 | 30 | IPFIX and NetFlow records | Done |
-| 31 | Calibration with public flow data, host roles and linked flows | Planned |
+| 31 | Calibration with public flow data, host roles and linked flows | Done |
 | 32 | Labelled anomalies for offline tests | Planned |
 | 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs |

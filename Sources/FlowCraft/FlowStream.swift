@@ -92,8 +92,8 @@ public struct FlowStream: Sendable {
       guard first <= limit, first != .max else { break }
       if first == planned, let item = waiting {
         coverage.note(services[item.service], item.flow.conversation.behaviours)
-        for extra in item.followUps {
-          coverage.note(services[item.service], extra.conversation.behaviours)
+        for (service, extra) in item.followUps {
+          coverage.note(services[service], extra.conversation.behaviours)
           let place = later.firstIndex { $0.start > extra.start } ?? later.endIndex
           later.insert(extra, at: place)
         }
@@ -157,15 +157,17 @@ public struct FlowStream: Sendable {
     }
     let conversation = ready.conversation
     let tcp = conversation.transport == .tcp
-    let tally = FlowTally(
-      ExpectedFlow(
+    var expected = ExpectedFlow(
         id: id, name: ready.name, scripted: ready.scripted, edited: ready.edited,
         transport: conversation.transport, client: ready.client.text, server: ready.server.text,
         clientPort: ready.clientPort, serverPort: conversation.serverPort,
         firstMicrosecond: step.time, lastMicrosecond: step.time, ending: conversation.ending,
         transactions: conversation.transactions, behaviours: conversation.behaviours.sorted(),
         protocol: conversation.protocol,
-        keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog),
+        keyLog: conversation.keyLog.isEmpty ? nil : conversation.keyLog)
+    (expected.visit, expected.part, expected.role) = (ready.visit, ready.part, ready.role)
+    let tally = FlowTally(
+      expected,
       path: ready.path.map {
         PathTally($0, client: ready.clientSequence, server: ready.serverSequence)
       })

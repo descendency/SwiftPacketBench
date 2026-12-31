@@ -158,6 +158,18 @@ struct ReadyFlow {
   var pathSeed: UInt64 = 0
   /// Position of the generated client, whose ports are managed.
   var clientIndex: Int?
+  /// The group of flows that belong together, and the place of this one in it.
+  var visit: UInt64?
+  var part: ExpectedFlow.Part?
+  var role: String?
+
+  /// When the last packet passes.
+  var lastTime: UInt64 {
+    guard var (packets, _) = try? packets() else { return start }
+    var last = start
+    while let step = packets.next() { last = max(last, step.time) }
+    return last
+  }
 
   /// The connections that this one causes, in the order of their start.
   func followUps(_ links: [ConversationBuilder.FollowUp], port: UInt16) -> [ReadyFlow] {
@@ -177,6 +189,7 @@ struct ReadyFlow {
       flow.edited = false
       flow.edits = []
       flow.path = nil
+      flow.part = nil
       flow.conversation = link.conversation
       flow.clientSequence &+= UInt32(truncatingIfNeeded: delay)
       flow.serverSequence &+= UInt32(truncatingIfNeeded: delay)

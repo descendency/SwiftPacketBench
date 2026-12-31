@@ -438,6 +438,7 @@ struct HTTP2Session: WebSession {
   }
 
   mutating func run(_ items: [Web], together: Bool, pause: UInt64) throws {
+    let items = items.map { adapted($0) }
     guard together && items.count > 1 else {
       for (index, item) in items.enumerated() { answer([(item, start(item, index == 0 ? pause : 0))]) }
       return

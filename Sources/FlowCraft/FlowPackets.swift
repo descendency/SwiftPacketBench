@@ -51,6 +51,7 @@ struct FlowPackets {
   /// Full segments per round trip without a path.
   static let window = 32
   private static let segmentGap: UInt64 = 12
+  private static let keepAlive = Conversation.longestQuiet
   private static let turnaround: UInt64 = 20
   /// A receiver with nothing to send acknowledges after this long.
   private static let delayedAcknowledgment: UInt64 = 40_000
@@ -168,7 +169,12 @@ struct FlowPackets {
   private mutating func sendWindow(_ index: Int, _ start: Int, _ firstSegment: Int) {
     let message = conversation.messages[index]
     let total = message.content.count
-    if start == 0 { wait(before: index) } else { time += roundTrip }
+    if start == 0 {
+      rest(before: index)
+      wait(before: index)
+    } else {
+      time += roundTrip
+    }
     var sent = start
     var segment = firstSegment
     var acknowledgments = [UInt32]()
@@ -216,10 +222,29 @@ struct FlowPackets {
     guard index + 1 < conversation.messages.count else { return true }
     let next = conversation.messages[index + 1]
     return next.fromServer != conversation.messages[index].fromServer
-      && next.pauseMicroseconds > Self.delayedAcknowledgment
+      && next.pauseMicroseconds + (conversation.idleBefore == index + 1 ? conversation.idle : 0)
+        > Self.delayedAcknowledgment
+  }
+
+  /// Waits, and sends a keep-alive probe (RFC 9293 section 3.8.4) as often as browsers do.
+  private mutating func rest(before index: Int) {
+    guard conversation.idle > 0, conversation.idleBefore == index else { return }
+    var left = conversation.idle
+    while left > Self.keepAlive {
+      time += Self.keepAlive
+      left -= Self.keepAlive
+      send(false, .ack)
+      queue[queue.count - 1].seq = clientNext &- 1
+      guard left > roundTrip else { continue }
+      time += roundTrip
+      left -= roundTrip
+      send(true, .ack)
+    }
+    time += left
   }
 
   private mutating func close() {
+    rest(before: conversation.messages.count)
     time += Self.turnaround
     switch conversation.ending {
     case .closed, .closedByServer:

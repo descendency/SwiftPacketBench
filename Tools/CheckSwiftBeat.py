@@ -10,6 +10,7 @@ uses. Differences are grouped by kind, and any difference gives exit status 1.
 
 import argparse
 import collections
+import concurrent.futures
 import json
 import pathlib
 import subprocess
@@ -203,21 +204,30 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[1] / "Examples"
     failed = False
     runs = {
+        "browsing": ["--profile", root / "flows-browsing.json"],
+        "roles": ["--profile", root / "flows-roles.json"],
         "coverage": ["--profile", root / "flows-coverage.json"],
         "loss": ["--profile", root / "flows-loss.json", "--script", root / "flows-loss-script.json"],
         "office": ["--profile", root / "flows-office.json", "--script", root / "flows-script.json"],
     }
-    with tempfile.TemporaryDirectory() as name:
-        for run, inputs in runs.items():
-            folder = pathlib.Path(name) / run
-            folder.mkdir()
-            capture, truth = folder / "flows.pcap", folder / "flows.jsonl"
-            subprocess.run(
-                [options.bench, "flows", *inputs, "--count", options.count, "--seed", options.seed,
-                 "--truth", truth, capture], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(
-                [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json"],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    counts = {"browsing": 1000, "roles": 1500}
+
+    def produce(item):
+        run, inputs = item
+        folder = pathlib.Path(name) / run
+        folder.mkdir()
+        capture, truth = folder / "flows.pcap", folder / "flows.jsonl"
+        subprocess.run(
+            [options.bench, "flows", *inputs, "--count", str(counts.get(run, options.count)),
+             "--seed", options.seed, "--truth", truth, capture], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        capture.unlink()
+        return run, folder, truth
+
+    with tempfile.TemporaryDirectory() as name, concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for run, folder, truth in pool.map(produce, runs.items()):
             flows, logs, edited, differences = compare(truth, folder)
             totals = ", ".join(f"{len(rows)} {log}" for log, rows in logs.items())
             print(f"{run}: {len(flows)} flows against {totals} records")

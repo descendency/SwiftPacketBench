@@ -252,7 +252,7 @@ struct TLSSession {
   private init(_ options: TLSOptions, _ out: ConversationBuilder) {
     self.options = options
     self.out = out
-    host = "host-\(self.out.number(1..<200)).example.test"
+    host = out.site ?? "host-\(self.out.number(1..<200)).example.test"
   }
 
   // MARK: Records

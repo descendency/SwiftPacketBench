@@ -61,6 +61,10 @@ public struct ConversationBuilder {
   var rng: FixtureRandom
   let client, server: String
   let shape: FlowProfile.Shape
+  /// The host name of the server, if a lookup or a certificate must agree with it.
+  var site: String?
+  /// Set while a connection is fitted to measured totals.
+  var fit: Fit?
   let roundTrip: UInt64
   /// Exchanges so far, for names that must differ.
   private(set) var turn = 0
@@ -137,9 +141,9 @@ public struct ConversationBuilder {
   }
 
   /// How long a connection takes from its first packet to its last.
-  func duration(_ conversation: Conversation) -> UInt64 {
+  func duration(_ conversation: Conversation, roundTrip: UInt64? = nil) -> UInt64 {
     var packets = FlowPackets(
-      conversation, start: 0, roundTrip: roundTrip, segmentSize: client.contains(":") ? 1440 : 1460,
+      conversation, start: 0, roundTrip: roundTrip ?? self.roundTrip, segmentSize: client.contains(":") ? 1440 : 1460,
       clientSequence: 0, serverSequence: 0)
     var last: UInt64 = 0
     while let step = packets.next() { last = step.time }
@@ -152,8 +156,8 @@ public struct ConversationBuilder {
   /// For models whose cases hold a whole connection.
   mutating func exchanges() -> Int { Int(shape.exchanges.sample(&rng)) }
   mutating func pause() -> UInt64 { shape.thinkMicroseconds.sample(&rng) }
-  mutating func upSize() -> Int { Int(shape.up.sample(&rng)) }
-  mutating func downSize() -> Int { Int(shape.down.sample(&rng)) }
+  mutating func upSize() -> Int { fit?.nextUp() ?? Int(shape.up.sample(&rng)) }
+  mutating func downSize() -> Int { fit?.nextDown() ?? Int(shape.down.sample(&rng)) }
   mutating func pick<T>(_ items: [T]) -> T { items[Int(rng.next() % UInt64(items.count))] }
   mutating func number(_ range: Range<UInt64>) -> UInt64 {
     range.lowerBound + rng.next() % UInt64(range.count)

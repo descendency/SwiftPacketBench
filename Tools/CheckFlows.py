@@ -199,6 +199,7 @@ def streams(flow):
     marks = [[], []]
     closed = [False, False]
     acknowledged = [0, 0]
+    previous = 0
     for packet in flow.packets:
         side = int(packet.server)
         other = 1 - side
@@ -208,7 +209,11 @@ def streams(flow):
             check(packet.seq == start[side], "a repeated SYN changed its number")
         elif start[side] is not None:
             expected = (start[side] + 1 + len(data[side]) + closed[side]) & 0xFFFFFFFF
-            check(packet.seq == expected, "a sequence number leaves a gap")
+            # A keep-alive probe repeats the last number after a long quiet time.
+            probe = (packet.seq == (expected - 1) & 0xFFFFFFFF and packet.flags == ACK
+                     and not packet.payload and packet.time - previous > 10_000_000)
+            check(packet.seq == expected or probe, "a sequence number leaves a gap")
+        previous = packet.time
         check(not (closed[side] and packet.payload), "data after FIN")
         if packet.payload:
             marks[side].append((len(data[side]), packet.time))

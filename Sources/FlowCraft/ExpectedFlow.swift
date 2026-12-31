@@ -42,6 +42,21 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   public let keyLog: [String]?
   /// The effect of a simulated network path.
   public var path: ExpectedPath?
+  /// Flows of one client with the same number belong together.
+  public var visit: UInt64?
+  public var part: Part?
+  /// The group of clients in the profile.
+  public var role: String?
+
+  public enum Part: String, Codable, Sendable {
+    /// Asks for the address of the next connection.
+    case lookup
+    /// Prepares the connection in another way, such as a Kerberos ticket.
+    case before
+    case first
+    /// A further connection of the same visit.
+    case further
+  }
 }
 
 struct FlowTally {
