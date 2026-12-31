@@ -87,6 +87,9 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(IMAPConnectionAnalyzer.self)
   registry.register(POP3ConnectionAnalyzer.self)
   registry.register(FTPConnectionAnalyzer.self)
+  registry.register(SMB2ConnectionAnalyzer.self)
+  registry.register(LDAPConnectionAnalyzer.self)
+  registry.register(KerberosConnectionAnalyzer.self)
   let engine = FlowEngine(analyzers: registry, configuration: .init(packetEvents: false))
   var reports = [Report]()
   for workerCount in workers {

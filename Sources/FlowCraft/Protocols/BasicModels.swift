@@ -51,7 +51,9 @@ struct SampleModel: ProtocolModel {
   static let all: [SampleModel] = streams + datagrams
 
   /// Protocols with a model of their own.
-  private static let modelled: Set<EnterpriseStream> = [.smtp, .imap, .pop3, .ftp]
+  private static let modelled: Set<EnterpriseStream> = [
+    .smtp, .imap, .pop3, .ftp, .smb, .ldap, .ldapSASL, .dfs, .tacacs,
+  ]
 
   private static let streams = EnterpriseStream.allCases.filter { !modelled.contains($0) }.map { stream in
     SampleModel(

@@ -293,29 +293,104 @@
       "name": "ldap",
       "protocol": "ldap",
       "servers": 4,
-      "weight": 200,
+      "weight": 300,
       "shapes": [
         {
           "weight": 1,
-          "exchanges": [1, 1],
+          "exchanges": {
+            "percentiles": [0, 90, 100],
+            "values": [1, 3, 30]
+          },
           "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [200, 2000, 60000, 2000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
         }
-      ]
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
     },
     {
       "name": "smb",
       "protocol": "smb",
       "servers": 4,
-      "weight": 200,
+      "weight": 220,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1, 2, 10, 40]
+          },
+          "up": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [100, 20000, 1000000, 30000000]
+          },
+          "down": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [100, 20000, 1000000, 8000000]
+          },
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
+    },
+    {
+      "name": "kerberos",
+      "protocol": "kerberos",
+      "servers": 2,
+      "weight": 300,
       "shapes": [
         {
           "weight": 1,
           "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "up": [0, 0],
+          "down": [0, 0],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
+        }
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
+    },
+    {
+      "name": "kerberos-udp",
+      "protocol": "kerberos-udp",
+      "servers": 2,
+      "weight": 100,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 1],
+          "up": [0, 0],
+          "down": [0, 0],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
         }
       ]
     },
@@ -419,40 +494,19 @@
           "weight": 1,
           "exchanges": [1, 1],
           "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
+          "down": [10, 100],
+          "thinkMicroseconds": {
+            "percentiles": [0, 50, 90, 100],
+            "values": [1000, 20000, 500000, 5000000]
+          }
         }
-      ]
-    },
-    {
-      "name": "ldapSASL",
-      "protocol": "ldapSASL",
-      "servers": 4,
-      "weight": 100,
-      "shapes": [
-        {
-          "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
-        }
-      ]
-    },
-    {
-      "name": "dfs",
-      "protocol": "dfs",
-      "servers": 4,
-      "weight": 20,
-      "shapes": [
-        {
-          "weight": 1,
-          "exchanges": [1, 1],
-          "up": [10, 100],
-          "down": [10, 1000],
-          "thinkMicroseconds": [1000, 2000]
-        }
-      ]
+      ],
+      "endings": {
+        "closed": 95,
+        "reset": 2,
+        "refused": 2,
+        "unanswered": 1
+      }
     },
     {
       "name": "secure-web",

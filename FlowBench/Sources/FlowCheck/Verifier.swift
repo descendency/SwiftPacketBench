@@ -154,7 +154,7 @@ final class Verifier: @unchecked Sendable {
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
-          if let gap = Self.unseen(item) {
+          if let gap = Self.unseen(item, match.expected.transport) {
             gaps[gap, default: 0] += 1
             continue
           }
@@ -188,6 +188,12 @@ final class Verifier: @unchecked Sendable {
         }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
+      left.removeAll { extra in
+        guard extra.type == "smb", extra.status == .unmatched, extra.query?.contains("OPLOCK_BREAK") != false
+        else { return false }
+        gaps["smb: a break from the server is reported as an unmatched reply", default: 0] += 1
+        return true
+      }
       if let extra = left.first {
         report(
           "\(match.expected.name) flow \(match.expected.id): unexpected \(extra.type) transaction "
@@ -202,7 +208,7 @@ final class Verifier: @unchecked Sendable {
     switch name {
     case "server_name": found.bufferText(.tlsSni)
     case "version": found.bufferText(.tlsVersion)
-    case "cipher": found.bufferText(.tlsCipher)
+    case "cipher": found.bufferText(found.type == "krb5" ? .krbCipher : .tlsCipher)
     case "next_protocol": found.bufferText(.tlsAlpn)
     case "ja3": found.bufferText(.tlsJa3)
     case "ja3s": found.bufferText(.tlsJa3s)
@@ -218,7 +224,20 @@ final class Verifier: @unchecked Sendable {
     case "helo": found.bufferText(.mailHelo)
     case "mailfrom": found.bufferText(.mailFrom)
     case "rcptto": found.bufferText(.mailTo)
-    case "user": found.bufferText(.ftpUser)
+    case "user":
+      found.bufferText(["ldap": .ldapBindDN, "smb": .ntlmUser][found.type] ?? .ftpUser)
+    case "domain": found.bufferText(.ntlmDomain)
+    case "host": found.bufferText(.ntlmWorkstation)
+    case "target": found.bufferText(.ntlmTargetName)
+    case "command": found.bufferText(.smbCommand)
+    case "status": found.bufferText(.smbStatus)
+    case "dialect": found.bufferText(.smbDialect)
+    case "share": found.bufferText(.smbShare)
+    case "filename": found.bufferText(.smbFilename)
+    case "service": found.bufferText(.krbService)
+    case "error_code": found.bufferText(.krbErrorCode)
+    case "operation": found.bufferText(.ldapOperation)
+    case "result": found.bufferText(.ldapResultCode)
     case "arg": found.bufferText(.ftpFilename)
     case "data_channel":
       found.bufferText(.ftpDataEndpoint).map { text in
@@ -240,9 +259,13 @@ final class Verifier: @unchecked Sendable {
   ]
 
   /// Transactions that SwiftFlow is known to leave out.
-  private static func unseen(_ wanted: ExpectedTransaction) -> String? {
+  private static func unseen(_ wanted: ExpectedTransaction, _ transport: Conversation.Transport) -> String? {
+    if wanted.kind == "tacacs" { return "tacacs: SwiftFlow has no analyzer" }
+    // SwiftFlow reads the length before each TCP message as a part of it. It has a tracker for
+    // datagrams, but its engine does not use it.
+    if wanted.kind == "krb5" { return "krb5: nothing is reported over \(transport.rawValue.uppercased())" }
     // Its commands consist of letters only.
-    wanted.kind == "pop3" && wanted.request == "UTF8" ? "pop3: UTF8 is not reported" : nil
+    return wanted.kind == "pop3" && wanted.request == "UTF8" ? "pop3: UTF8 is not reported" : nil
   }
 
   private static func agree(_ wanted: ExpectedTransaction, _ found: SwiftFlowCore.Transaction) -> Bool {

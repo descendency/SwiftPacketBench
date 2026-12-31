@@ -5,11 +5,12 @@ Usage: CheckFlows.py flows.pcap flows.jsonl
        CheckFlows.py swift-packet-bench
 
 The second form generates the example flows, checks them twice for identical bytes, and then damages
-them to prove that this checker notices. Requires the Python packages h11, dnspython and cryptography.
+them to prove that this checker notices. Requires the Python packages h11, dnspython,
+cryptography and scapy.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
-FlowLines.py reads mail and FTP. FlowSecrets.py decrypts
-TLS and SSH with the logged secrets, and checks each Finished message.
+FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
+FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
 """
 
@@ -34,6 +35,7 @@ import dns.message
 import dns.rdatatype
 import h11
 
+import FlowDirectory
 import FlowLines
 import FlowSecrets
 
@@ -581,6 +583,10 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in ("smtp", "pop3", "imap", "ftp") and server:
         kind = truth["protocol"]
         seen, found = FlowLines.check_lines(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("smb", "ldap", "kerberos", "kerberos-udp", "tacacs") and (
+            client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowDirectory.check_directory(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))

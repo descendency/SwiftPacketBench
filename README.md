@@ -4,7 +4,7 @@ Generate deterministic Ethernet captures in Swift and replay them through the lo
 
 Use the [SwiftFlow workday guide](FlowBench/README.md) to replay a multi-hour enterprise workload through serial and parallel engines and check each flow against its expected record. [Replay Scapy-authored traffic](ScapyParity.md#scapy-authored-flow-replay) to benchmark SwiftPacket and SwiftFlow on the same DNS, CoAP and HTTP capture.
 
-[Generate flows](FlowGeneration.md) from a traffic profile and a seed, add scripted connections with packet faults, and compare a flow monitor with the expected records. Models for web, DNS, TLS, SSH, mail and FTP each cover over 90% of their listed behaviours.
+[Generate flows](FlowGeneration.md) from a traffic profile and a seed, add scripted connections with packet faults, and compare a flow monitor with the expected records. Models for web, DNS, TLS, SSH, mail, FTP, SMB, LDAP, Kerberos and TACACS+ each cover over 90% of their listed behaviours.
 
 The [services profile](ScapyParity.md#enterprise-service-exchanges) adds twelve TCP exchanges. It requires the updated sibling SwiftPacket checkout. Use [native replay checks](ScapyParity.md#native-replay-and-reassembly-checks) to audit captured bytes and follow TCP streams.
 
