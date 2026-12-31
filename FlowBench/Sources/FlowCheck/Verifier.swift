@@ -168,47 +168,16 @@ final class Verifier: @unchecked Sendable {
           return true
         }
         let twin = left.remove(at: place)
-        if twin.status.rawValue != item.outcome.rawValue {
-          let gap =
-            switch item.kind {
-            case "quic": "quic: a refused handshake is reported as ok"
-            case "tls": "tls: a certificate that the client rejects is reported as ok"
-            case "pgsql": "pgsql: an error in a later statement of a pipeline is reported as unanswered"
-            default: "ftp: a transfer that fails after its first reply is reported as ok"
-            }
-          gaps[gap, default: 0] += 1
-        }
-        // It takes a HelloRetryRequest for the answer, and then finds no suite in it.
-        let isRetried = item.kind == "quic" && item.outcome == .ok && twin.response != item.response
-        if isRetried { gaps["quic: cipher and ja3s are missing after a HelloRetryRequest", default: 0] += 1 }
         for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key })
-        where name != "preliminary" && !(isRetried && ["cipher", "ja3s"].contains(name)) {
+        where name != "preliminary" {
           let seen = Self.field(name, of: twin)
-          if seen == nil, name.hasPrefix("host_key") {
-            gaps["\(item.kind): \(name) is missing", default: 0] += 1
-          } else if name == "data_channel", seen != value,
-            seen == nil || value.contains(match.expected.client)
-          {
-            // SwiftFlow does not read EPRT, and names the endpoint only for some commands.
-            gaps["ftp: data_channel is missing or from an earlier transfer", default: 0] += 1
-          } else if seen != value, seen == nil || Self.numbers[value] != seen {
+          if seen != value, seen == nil || Self.numbers[value] != seen {
             report(
               "\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is "
                 + "\(seen ?? "missing"), expected \(value)")
           }
         }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
-      }
-      left.removeAll { extra in
-        // Messages to subscribers and reports of MONITOR answer no command.
-        if extra.type == "redis", extra.status == .unmatched {
-          gaps["redis: a message that the server sends by itself is reported as an unmatched reply", default: 0] += 1
-          return true
-        }
-        guard extra.type == "smb", extra.status == .unmatched, extra.query?.contains("OPLOCK_BREAK") != false
-        else { return false }
-        gaps["smb: a break from the server is reported as an unmatched reply", default: 0] += 1
-        return true
       }
       if let extra = left.first {
         report(
@@ -286,37 +255,13 @@ final class Verifier: @unchecked Sendable {
     if ["tacacs", "ntp", "syslog", "sip", "dhcp", "bgp", "modbus", "coap"].contains(wanted.kind) {
       return "\(wanted.kind): SwiftFlow has no analyzer"
     }
-    // SwiftFlow reads the length before each TCP message as a part of it. It has a tracker for
-    // datagrams, but its engine does not use it.
-    if wanted.kind == "krb5" { return "krb5: nothing is reported over \(flow.transport.rawValue.uppercased())" }
-    // Its commands consist of letters only.
-    return wanted.kind == "pop3" && wanted.request == "UTF8" ? "pop3: UTF8 is not reported" : nil
+    // It has a tracker for datagrams, but its engine does not use it.
+    if wanted.kind == "krb5", flow.transport == .udp { return "krb5: nothing is reported over UDP" }
+    return nil
   }
 
   private static func agree(_ wanted: ExpectedTransaction, _ found: SwiftFlowCore.Transaction) -> Bool {
-    // SwiftFlow reports a TLS handshake before the client can reject the certificate.
-    let early = wanted.kind == "tls" && wanted.outcome == .error && found.status == .ok
-    // SwiftFlow reports a file transfer at its first reply, and not at its last.
-    if wanted.kind == "ftp", let first = wanted.fields?["preliminary"], found.type == "ftp",
-      found.query == wanted.request, found.response == first
-    {
-      return true
-    }
-    // It reports what the client offered, and not that the server refused it.
-    if wanted.kind == "quic", found.type == "quic", found.status == .ok, found.query == wanted.request,
-      wanted.outcome == .error || wanted.fields?["cipher"].map({ "\(found.response ?? ""), \($0)" }) == wanted.response
-    {
-      return true
-    }
-    // After an Execute it takes the error of the next Parse for one of the same statement.
-    if wanted.kind == "pgsql", wanted.outcome == .error, found.type == "pgsql", found.status == .unanswered,
-      found.query == wanted.request
-    {
-      return true
-    }
-    guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue || early else {
-      return false
-    }
+    guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue else { return false }
     func same(_ text: String?, _ other: String?, _ split: Character, _ number: (String) -> String?) -> Bool {
       guard let text else { return true }
       if text == other { return true }

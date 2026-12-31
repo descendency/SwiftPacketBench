@@ -146,24 +146,13 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 "$check" flows.pcap flows.jsonl
 ```
 
-SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does. SwiftFlow 0.12.0 reports the later messages of an incremental zone transfer (IXFR) as unmatched transactions, so the coverage profile needs a newer version.
+SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-SwiftFlow 0.13.0 has these known gaps. `flow-check` counts them under `gaps` and does not fail:
+The profiles need SwiftFlow 0.14, which fixed what they had shown in 0.13. It has these known gaps, which `flow-check` counts under `gaps` without failing:
 
-- It reports the SSH host key and its fingerprint only when the server sends its key exchange reply together with its first key exchange message.
-- It reports a handshake up to TLS 1.2 as successful although the client rejects the certificate with an alert in clear text.
-- It reports an FTP transfer at its first reply, so a transfer that fails later appears as successful.
-- It does not read `EPRT`, and it names the data endpoint for `RETR`, `STOR` and `APPE` only.
-- It leaves out the POP3 command `UTF8`.
-- It reports no Kerberos over TCP. A safety check takes the length before each message for a part of it. Its Kerberos tracker for UDP is not connected to the engine.
-- It reports an SMB break that the server starts as an unmatched reply.
 - It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
-- It reports the messages that Redis sends to subscribers and to `MONITOR` as unmatched replies.
+- Its Kerberos tracker for UDP is not connected to the engine.
 - It reports nothing from a compressed MySQL session.
-- It reports a PostgreSQL statement that fails to parse as unanswered if another statement in the same pipeline has run before it.
-- It reports a QUIC handshake that the server refuses as successful.
-- It reports no cipher and no JA3S for QUIC after a HelloRetryRequest, because it reads that message as the answer.
-- It never looks for HTTP/2 on the ports of its HTTP analyzer, such as 8080. The `http2` model uses port 50051 for this reason.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
 
@@ -182,7 +171,7 @@ SwiftBeat 0.39 matches both profiles apart from these differences.
 | Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos, the databases or the models of phase 28 either |
 | `TLS_PSK_WITH_AES_128_GCM_SHA256` appears as a number in `ssl.log` | SwiftPacket has no name for it |
 
-SwiftBeat also reads the preface of clear-text HTTP/2 as an HTTP/1.1 request `PRI *` when the connection uses an HTTP port such as 8080. The example profiles do not show this, since `http2` uses port 50051.
+SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HTTP/1.1 request `PRI *`. Later versions log its requests. The example profiles do not show this, since `http2` uses port 50051.
 
 ## Limits
 
