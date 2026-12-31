@@ -68,6 +68,7 @@ def vectors():
         ("sFlow", 6343, "0000000500000001c000020100000000000000010000000200000000"),
         ("Syslog", 514, b"<13>test".hex()),
         ("SIP", 5060, b"SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n".hex()),
+        ("Kerberos", 88, "7e11300fa003020105a10302011ea603020119"),
         ("L2TP", 1701, "c802000e00010002000300040102"),
     ]:
         yield name, eth / ip / s.UDP(sport=51000, dport=port) / bytes.fromhex(data)

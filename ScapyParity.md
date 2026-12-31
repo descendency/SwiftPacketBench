@@ -60,7 +60,7 @@ Run the full offline interoperability check with `/tmp/spb-check/bin/python -B T
 
 ## Enterprise service exchanges
 
-Use the local SwiftPacket checkout containing the HTTP/2 preface fix, public layer inventory and captured-byte serializers. A stock 0.7.0 checkout lacks these changes. From the package root run
+Use the local SwiftPacket checkout containing the HTTP/2 preface fix, public layer inventory, captured-byte serializers, and the CoAP and Kerberos layers. The two layers follow SwiftPacket 0.8.0. From the package root run
 
 ```sh
 "$bench" --enterprise 120 --seed 42 --profile Examples/services.json \
