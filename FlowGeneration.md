@@ -326,7 +326,16 @@ python3 -B Tools/ScoreAlerts.py labels.jsonl flows.jsonl notice.log eve.json
 python3 -B Tools/ScoreAlerts.py --swiftbeat "$bench" path/to/swiftbeat ../SwiftBeat
 ```
 
-With its sample policy and rules, SwiftBeat raises an alert for 23 of the 51 incidents that are attacks in `incidents-all.json`, and for 4 of the 8 harmless ones. In the office it is 9 of 11 attacks and 1 of 4 harmless incidents. Some of these alerts say little: a sample rule for large TCP payloads fires for most downloads, and causes 142,592 of the 143,555 alerts for ordinary flows. Nothing in the samples notices password guessing, beacons over HTTP or DNS tunnels. The samples show the syntax and are not meant as protection. The counting rules of the policy raise exactly the number of notices that follows from the expected flows.
+SwiftBeat has two sets of policies and rules. The samples show the syntax. The set for detection, `detect.policy` and `detect.rules`, comes with versions later than 0.40.
+
+| Capture | Set | Attacks with an alert | Harmless incidents with an alert | Alerts for other flows |
+| --- | --- | --- | --- | --- |
+| `incidents-all.json` | Sample | 23 of 51 | 4 of 8 | No other flows |
+| `incidents-all.json` | Detection | 50 of 51 | 1 of 8 | No other flows |
+| `incidents-office.json` | Sample | 9 of 11 | 1 of 4 | 143,555 |
+| `incidents-office.json` | Detection | 11 of 11 | 1 of 4 | 0 of 8,816 flows |
+
+Detection misses `port.knocking`, and takes `harmless.update-check` for a beacon, because both ask at the same regular times. Its limits were chosen with this generator, so expect worse results in a real network. In about 44,500 flows of other seeds without incidents, it raised two alerts, both for real zone transfers to the outside. The script fails if a counting rule of the samples raises another number of notices than the expected flows require, if detection misses a kind that it should find, or if it raises any other alert.
 
 ## Expected records
 
@@ -361,30 +370,35 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The comparison needs a SwiftFlow later than 0.14. Version 0.14 counts retransmitted TCP bytes twice, reports no missing bytes, and does not notice SSH on port 443. SwiftFlow has these known gaps, which `flow-check` counts under `gaps` without failing:
+The comparison needs a SwiftFlow later than 0.15. Version 0.15 reports no Kerberos over UDP, and gives up on a QUIC handshake with a retry on a slow path. SwiftFlow has these known gaps, which `flow-check` counts under `gaps` without failing:
 
 - It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
-- Its Kerberos tracker for UDP is not connected to the engine.
 - It reports nothing from a compressed MySQL session.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
 
 ### Compare SwiftBeat's logs
 
-[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on five example profiles and on every kind of incident, and compares `conn.log`, `http.log`, `dns.log`, `ssl.log` and `ssh.log` field by field. It groups the differences by kind and fails if there are any.
+[CheckSwiftBeat.py](Tools/CheckSwiftBeat.py) runs `swiftbeat logs` on five example profiles and on every kind of incident, and compares these logs with the expected records field by field:
+
+- `conn.log`, `http.log`, `dns.log`, `ssl.log`, `x509.log`, `ssh.log` and `quic.log`
+- `smtp.log`, `imap.log`, `pop3.log`, `ftp.log`, `smb.log`, `kerberos.log`, `ldap.log`, `mysql.log`, `postgresql.log` and `redis.log`
+
+In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is only compared with EVE and not with the expected records.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-A SwiftBeat later than 0.39, built with a SwiftFlow later than 0.14, matches apart from these differences. SwiftBeat 0.39 also has no `missed_bytes`, and other byte counts for connections with losses.
+The script groups the differences by kind and fails if there are any. It needs a SwiftBeat later than 0.40. With that, all records of about 40,000 flows match for each of two seeds, about 260,000 fields of transactions each time. Known gaps are counted and printed without failing:
 
-| Difference | Cause |
+| Gap | Cause |
 | --- | --- |
-| Sessions that turn to TLS later (mail, FTP, LDAP, MySQL, PostgreSQL) have no `ssl.log` record, and the databases no `ssl` service in `conn.log` | SwiftBeat does not register SwiftFlow's analyzers for them. It writes no logs for these protocols, SMB, Kerberos, the databases or the models of phase 28 either |
-| `TLS_PSK_WITH_AES_128_GCM_SHA256` and `TLS_RSA_WITH_3DES_EDE_CBC_SHA` appear as numbers in `ssl.log` | SwiftPacket has no names for them |
-
-SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HTTP/1.1 request `PRI *`. Later versions log its requests. The example profiles do not show this, since `http2` uses port 50051.
+| No log for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, apart from `conn.log` | SwiftFlow has no analyzers for them |
+| Nothing from a compressed MySQL session | SwiftFlow does not decompress it |
+| No Kerberos over UDP, no service `quic` for a handshake without an answer, and no `content_gap` if the last bytes before a FIN are lost | Fixed after SwiftFlow 0.15 |
+| `weird.log` calls control and private messages of NTP and keep-alives of SIP broken | SwiftPacket 0.7 reads them as time messages and requests |
+| `TLS_PSK_WITH_AES_128_GCM_SHA256`, `TLS_RSA_WITH_3DES_EDE_CBC_SHA` and `TLS_RSA_WITH_RC4_128_SHA` appear as numbers | SwiftPacket 0.7 has no names for them |
 
 ## Limits
 
@@ -408,4 +422,4 @@ SwiftBeat 0.39 also logs clear-text HTTP/2 on an HTTP port such as 8080 as an HT
 | 30 | IPFIX and NetFlow records | Done |
 | 31 | Calibration with public flow data, host roles and linked flows | Done |
 | 32 | Labelled anomalies for offline tests | Done |
-| 33 | SwiftBeat log and alert validation | Started with the connection, HTTP, DNS, TLS and SSH logs, and four counting notices |
+| 33 | SwiftBeat log and alert validation | Done |
