@@ -115,6 +115,22 @@ def check_connection(flow, records, has_keys, row, differences):
         differences.add("conn.log service", flow, service, row.get("service"))
 
 
+def check_move(flow, moved, row, first, differences):
+    """The second flow of a QUIC connection whose client took another port."""
+    expected = {"conn_state": "SF"}
+    # Without the keys, a client that takes another connection ID as well is a stranger.
+    expected |= {"service": "quic", "details": {"quic.connection": [first]}} if first else {"details": None}
+    for name, side in (("orig", "fromClient"), ("resp", "fromServer")):
+        expected[f"{name}_bytes"] = moved[side]["payloadBytes"]
+        expected[f"{name}_pkts"] = moved[side]["packets"]
+    for field, value in expected.items():
+        if row.get(field) != value:
+            differences.add(f"conn.log {field} after a move", flow, value, row.get(field))
+    start, end = moved["firstMicrosecond"], moved["lastMicrosecond"]
+    if abs((row["ts"] - EPOCH) * 1e6 - start) > 2 or abs(row.get("duration", 0) * 1e6 - (end - start)) > 2:
+        differences.add("conn.log times after a move", flow, (start, end), (row["ts"], row.get("duration")))
+
+
 def check_rows(log, flow, expected, found, differences):
     """Compare the named fields without order, and name the first field that differs."""
     left = []
@@ -270,6 +286,12 @@ def compare(truth, folder, has_keys):
             continue
         row = connections[name].pop(0)
         uid = row["uid"]
+        if moved := flow.get("moved"):
+            later = connections[name[:2] + (moved["clientPort"],) + name[3:]]
+            if later:
+                check_move(flow, moved, later.pop(0), uid if has_keys or "path.migration" not in flow["behaviours"] else None, differences)
+            else:
+                differences.add("conn.log missing record", flow, moved, None)
         mine = {log: records.pop((log, uid), []) for log in LOGS}
         # Only the author of an edit can say what a monitor should report, so show it.
         if flow["edited"]:

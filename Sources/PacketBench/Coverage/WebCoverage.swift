@@ -11,7 +11,7 @@ extension DecodeCoverage {
     ]
     let quicScope: Set<String> = [
       "alert", "application", "certificate", "close.CRYPTO_ERROR", "early-data", "group", "h3", "handshake.full",
-      "handshake.hello-retry", "handshake.resumed", "header", "key-update", "keys", "packet", "parameter", "path.new-id",
+      "handshake.hello-retry", "handshake.resumed", "header", "key-update", "keys", "packet", "parameter", "path",
       "qpack", "ticket", "tunnel", "version",
     ]
     let closes = [
@@ -386,7 +386,8 @@ extension DecodeCoverage {
       }
     }
 
-    for (server, layer) in flow.datagrams {
+    var target = Data()
+    for (place, (server, layer)) in flow.datagrams.enumerated() {
       let packets = connection.receive(layer.layerContents + layer.layerPayload, fromServer: server)
       if packets.count > 1 { shown.insert("packet.coalesced") }
       for packet in packets {
@@ -402,6 +403,10 @@ extension DecodeCoverage {
         if [.initial, .zeroRTT, .handshake, .oneRTT].contains(packet.kind), !packet.isOpened { shown.insert("packet.\(packet.kind) sealed") }
         if packet.spinBit { shown.insert("header.spin") }
         if packet.kind == .oneRTT, !server, fresh.contains(packet.destinationConnectionID) { shown.insert("path.new-id") }
+        if packet.kind == .oneRTT, !server {
+          if place == flow.movedAt { shown.insert(target == packet.destinationConnectionID ? "path.rebinding" : "path.migration") }
+          target = packet.destinationConnectionID
+        }
         for message in packet.handshakeMessages { note(message, server) }
         if !hasOffer, let name = connection.applicationProtocol {
           shown.insert("application.\(name)")

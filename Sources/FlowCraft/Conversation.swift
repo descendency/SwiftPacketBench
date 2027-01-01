@@ -157,6 +157,8 @@ public struct Conversation: Equatable, Sendable {
   /// A port that the protocol fixes, such as 68 for DHCP. Otherwise the client uses any free port.
   public var clientPort: UInt16?
   public var messages: [Message] = []
+  /// The client has another port from this message on, as QUIC allows.
+  public var movesAt: Int?
   public var ending: Ending = .closed
   /// Quiet time with keep-alive probes, before this message or, after the last one, before the close.
   public var idle: UInt64 = 0

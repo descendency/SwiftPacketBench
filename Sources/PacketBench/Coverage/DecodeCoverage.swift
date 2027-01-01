@@ -110,6 +110,8 @@ struct DecodeCoverage {
   struct Flow {
     /// The layer above UDP in each datagram, in order.
     var datagrams: [(fromServer: Bool, layer: any Layer)] = []
+    /// The first datagram after the client took another port.
+    var movedAt: Int?
     /// TCP bytes in sequence order, without repeated ones, and in turns of the two sides.
     var turns: [Turn] = []
     /// The size of each TCP segment that brought new bytes.
@@ -152,6 +154,9 @@ struct DecodeCoverage {
       let client, server: String
       let clientPort, serverPort: UInt16
       let tcp: Bool
+      func from(_ port: UInt16) -> Key {
+        Key(client: client, server: server, clientPort: port, serverPort: serverPort, tcp: tcp)
+      }
     }
 
     init(_ capture: CaptureFileReader, _ records: [ExpectedFlow]) throws {
@@ -163,9 +168,16 @@ struct DecodeCoverage {
           client: address(record.client), server: address(record.server), clientPort: record.clientPort,
           serverPort: record.serverPort, tcp: record.transport == .tcp)
         byKey[key, default: []].append(index)
+        if let moved = record.moved {
+          byKey[key.from(moved.clientPort), default: []].append(index)
+        }
+      }
+      func begin(_ index: Int, _ port: UInt16) -> UInt64 {
+        let record = records[index]
+        return port == record.clientPort ? record.firstMicrosecond : record.moved?.firstMicrosecond ?? 0
       }
       for key in byKey.keys {
-        byKey[key]!.sort { records[$0].firstMicrosecond < records[$1].firstMicrosecond }
+        byKey[key]!.sort { begin($0, key.clientPort) < begin($1, key.clientPort) }
       }
 
       var sides = Array(repeating: (Side(), Side()), count: records.count)
@@ -188,7 +200,7 @@ struct DecodeCoverage {
         func flow(_ client: String, _ clientPort: UInt16, _ server: String, _ serverPort: UInt16) -> Int? {
           let key = Key(
             client: client, server: server, clientPort: clientPort, serverPort: serverPort, tcp: tcp != nil)
-          return byKey[key]?.last { records[$0].firstMicrosecond <= time }
+          return byKey[key]?.last { begin($0, clientPort) <= time }
         }
         let fromServer: Bool
         let index: Int
@@ -214,6 +226,9 @@ struct DecodeCoverage {
           }
           if fromServer { add(&sides[index].1) } else { add(&sides[index].0) }
         } else if let position = packet.layers.firstIndex(where: { $0 is UDP }), position + 1 < packet.layers.count {
+          if flows[index].movedAt == nil, (fromServer ? to : from) != records[index].clientPort {
+            flows[index].movedAt = flows[index].datagrams.count
+          }
           flows[index].datagrams.append((fromServer, packet.layers[position + 1]))
         }
       }

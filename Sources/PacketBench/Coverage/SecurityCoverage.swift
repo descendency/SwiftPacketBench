@@ -71,7 +71,7 @@ extension DecodeCoverage {
         shown.insert("version.\(versions[hello.chosenVersion]!)")
         let suite = TLS.cipherSuiteName(for: hello.cipherSuites[0])
         let ciphers = [
-          "_GCM": "aes-gcm", "CHACHA20": "chacha20", "_CCM": "aes-ccm", "AES_128_CBC": "aes-cbc", "3DES": "3des", "RC4": "rc4",
+          "_GCM": "aes-gcm", "CHACHA20": "chacha20", "_CCM": "aes-ccm", "_AES_128_CBC": "aes-cbc", "_AES_256_CBC": "aes-cbc", "3DES": "3des", "RC4": "rc4",
         ]
         for (part, name) in ciphers where suite.contains(part) { shown.insert("cipher.\(name)") }
         if case .applicationProtocols(let list)? = hello[16]?.content { shown.insert("application.\(list[0])") }

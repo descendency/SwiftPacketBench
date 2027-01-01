@@ -29,6 +29,15 @@ final class Verifier: @unchecked Sendable {
   private var settling = [Match]()
   private var clock: UInt64 = 0
 
+  private struct Move {
+    let flow: ExpectedFlow.Moved
+    /// Whether anything ties it to the first flow. Without the secrets, a client that takes another
+    /// connection ID with its port is a stranger.
+    let isLinked: Bool
+  }
+  private var moves = [Key: [Move]]()
+  /// Second flows of connections whose client took another port.
+  private(set) var movedFlows = 0
   private(set) var matched = 0
   /// What SwiftFlow made of each connection with packet edits, by flow name.
   private(set) var edited = [String: String]()
@@ -71,7 +80,15 @@ final class Verifier: @unchecked Sendable {
       let key = Key(
         transport: flow.transport.rawValue, client: endpoint(flow.client, flow.clientPort),
         server: endpoint(flow.server, flow.serverPort))
-      clock = max(clock, flow.lastMicrosecond)
+      clock = max(clock, flow.endMicrosecond)
+      if let moved = flow.moved {
+        // The same connection, as a second flow that says where it began.
+        let port = Key(
+          transport: key.transport, client: endpoint(flow.client, moved.clientPort), server: key.server)
+        moves[port, default: []].append(
+          Move(flow: moved, isLinked: hasSecrets || !flow.behaviours.contains("path.migration")))
+        if let found = Self.take(port, from: &observed) { compareMove(port, found) }
+      }
       if let found = Self.take(key, from: &observed) {
         compare(flow, found)
       } else {
@@ -87,7 +104,9 @@ final class Verifier: @unchecked Sendable {
       case .flow(let flow):
         let key = Key(
           transport: flow.transport.name, client: "\(flow.originator)", server: "\(flow.responder)")
-        if let wanted = Self.take(key, from: &expected) {
+        if let move = moves[key]?.first, abs(Self.start(flow) - Double(move.flow.firstMicrosecond)) < tolerance {
+          compareMove(key, flow)
+        } else if let wanted = Self.take(key, from: &expected) {
           compare(wanted, flow)
         } else {
           observed[key, default: []].append(flow)
@@ -107,6 +126,25 @@ final class Verifier: @unchecked Sendable {
     let first = list.removeFirst()
     table[key] = list.isEmpty ? nil : list
     return first
+  }
+
+  private static func start(_ flow: Observed) -> Double {
+    flow.start.timeIntervalSince1970 * 1e6 - Double(FlowCapture.epochSeconds) * 1e6
+  }
+
+  private func compareMove(_ key: Key, _ found: Observed) {
+    guard let move = Self.take(key, from: &moves) else { return }
+    let moved = move.flow
+    func same(_ totals: ExpectedFlow.Totals, _ packets: Int, _ payload: Int) -> Bool {
+      totals.packets == packets && totals.payloadBytes == payload
+    }
+    let start = Self.start(found)
+    guard same(moved.fromClient, found.originatorPackets, found.originatorBytes),
+      same(moved.fromServer, found.responderPackets, found.responderBytes), !move.isLinked || found.service == "quic",
+      (found.details?["quic.connection"].count ?? 0) == (move.isLinked ? 1 : 0), abs(start - Double(moved.firstMicrosecond)) < tolerance,
+      abs(start + found.duration * 1e6 - Double(moved.lastMicrosecond)) < tolerance
+    else { return report("The flow of a moved connection is \(found), expected \(moved)") }
+    movedFlows += 1
   }
 
   private func compare(_ expected: ExpectedFlow, _ found: Observed) {
@@ -193,7 +231,7 @@ final class Verifier: @unchecked Sendable {
       let wanted = wanted(match.expected)
       // SwiftFlow reports an unanswered DNS query after ten seconds.
       guard
-        final || (found.count >= wanted.count && match.expected.lastMicrosecond + 60_000_000 < clock)
+        final || (found.count >= wanted.count && match.expected.endMicrosecond + 60_000_000 < clock)
       else { return false }
       transactions[match.uid] = nil
       guard !match.expected.edited else { return true }
@@ -366,6 +404,7 @@ final class Verifier: @unchecked Sendable {
     lock.withLock {
       settle(final: true)
       for flow in expected.values.joined() { report("\(flow.name) flow \(flow.id) is missing") }
+      for move in moves.values.joined() { report("The second flow of a connection is missing: \(move)") }
       for flow in observed.values.joined() { report("Unexpected flow \(flow)") }
       for list in transactions.values {
         report("Transaction without a flow: \(list[0].type) \(list[0].query ?? "")")

@@ -44,7 +44,7 @@ struct GeneratedPackets: AsyncSequence, AsyncIteratorProtocol, Sendable {
 
 struct Report: Encodable {
   let workers: Int
-  let flows, editedFlows, partialFlows, packets: Int
+  let flows, movedFlows, editedFlows, partialFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
   let seconds: Double
@@ -193,7 +193,7 @@ func run(_ arguments: [String]) async throws -> any Encodable {
     #endif
     reports.append(
       Report(
-        workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
+        workers: workerCount, flows: verifier.matched, movedFlows: verifier.movedFlows, editedFlows: verifier.editedFlows,
         partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
         edited: verifier.edited,

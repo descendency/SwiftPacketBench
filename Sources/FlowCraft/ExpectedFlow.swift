@@ -43,6 +43,8 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   /// Lines of a key log file that decrypt the connection. TLS follows the NSS format and SSH the
   /// format of Wireshark.
   public let keyLog: [String]?
+  /// What followed after the client took another port. A monitor sees that as a second flow.
+  public var moved: Moved?
   /// The effect of a simulated network path.
   public var path: ExpectedPath?
   /// Flows of one client with the same number belong together.
@@ -52,6 +54,17 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   public var role: String?
   /// The incident that this flow belongs to. Its name is then the kind of the incident.
   public var incident: Int?
+
+  public struct Moved: Codable, Equatable, Sendable {
+    public let clientPort: UInt16
+    public let firstMicrosecond: UInt64
+    public var lastMicrosecond: UInt64
+    public var fromClient = Totals()
+    public var fromServer = Totals()
+  }
+
+  /// When the last packet of any flow was sent.
+  public var endMicrosecond: UInt64 { max(lastMicrosecond, moved?.lastMicrosecond ?? 0) }
 
   public enum Part: String, Codable, Sendable {
     /// Asks for the address of the next connection.
@@ -82,6 +95,11 @@ struct FlowTally {
       totals.frameBytes += frame
       totals.payloadBytes += payload
       if packets > 1 { totals.laterFragments = (totals.laterFragments ?? 0) + packets - 1 }
+    }
+    if flow.moved != nil {
+      flow.moved!.lastMicrosecond = max(flow.moved!.lastMicrosecond, step.time)
+      if step.fromServer { add(&flow.moved!.fromServer) } else { add(&flow.moved!.fromClient) }
+      return
     }
     flow.lastMicrosecond = max(flow.lastMicrosecond, step.time)
     if step.fromServer { add(&flow.fromServer) } else { add(&flow.fromClient) }
