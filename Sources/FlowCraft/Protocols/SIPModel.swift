@@ -88,6 +88,8 @@ struct SIPModel: ProtocolModel {
   private struct Asked {
     var method, uri, via, from, to: String
     var sequence: Int
+    /// What a monitor reads from the request.
+    var fields: [String: String?] = [:]
   }
 
   /// One call or other exchange between a phone and a server.
@@ -172,9 +174,17 @@ struct SIPModel: ProtocolModel {
           .joined(separator: "\r\nVia: ")
       let own = "\"Alice\" <sip:alice@\(domain)>;tag=\(tags[0])"
       let other = "<\(target)>" + (known || server ? ";tag=\(tags[1])" : "")
-      let item = Asked(
+      var item = Asked(
         method: method, uri: uri ?? (repeats ? old!.uri : server ? "sip:alice@\(phone):5060" : target), via: via,
         from: server ? other : own, to: server ? own : other, sequence: sequence[side])
+      func plain(_ address: String) -> String {
+        String(address.split(separator: "<")[address.hasPrefix("<") ? 0 : 1].prefix { $0 != ">" })
+      }
+      item.fields = [
+        "call_id": id, "from": plain(item.from), "to": plain(item.to),
+        "user_agent": lines.first { $0.0 == "User-Agent" }?.1,
+        "user": lines.contains { $0.0.hasSuffix("uthorization") } ? "alice" : nil,
+      ]
       if method != "ACK" && method != "CANCEL" { asked[side] = item }
       var all = [
         ("Via", via), ("Max-Forwards", hops.isEmpty || server ? "70" : "68"), ("From", item.from), ("To", item.to),
@@ -211,12 +221,19 @@ struct SIPModel: ProtocolModel {
       out.cover("code.\(code)")
       guard code >= 200 else { return }
       if code < 300, ["INVITE", "SUBSCRIBE", "REFER"].contains(method) { known = true }
-      finish("\(method) \(item.uri)", code)
+      var fields = item.fields
+      fields["server"] = lines.first { $0.0 == "Server" }?.1
+      // The credentials belong to the request itself.
+      if method == "CANCEL" { fields["user"] = nil }
+      finish("\(method) \(item.uri)", code, fields)
     }
-    mutating func finish(_ request: String, _ code: Int?) {
-      guard let code else { return out.expect(ExpectedTransaction("sip", request: request, .unanswered)) }
+    mutating func finish(_ request: String, _ code: Int?, _ fields: [String: String?]? = nil) {
+      let fields = details(fields ?? asked[0]?.fields ?? [:])
+      guard let code else {
+        return out.expect(ExpectedTransaction("sip", request: request, .unanswered, fields: fields))
+      }
       out.expect(
-        ExpectedTransaction("sip", request: request, response: "\(code) \(reasons[code]!)", code < 400 ? .ok : .error))
+        ExpectedTransaction("sip", request: request, response: "\(code) \(reasons[code]!)", code < 400 ? .ok : .error, fields: fields))
     }
 
     /// Sends the last message once more.

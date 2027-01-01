@@ -63,6 +63,14 @@ struct CoAPModel: ProtocolModel {
     52: "merge-patch", 60: "cbor", 110: "senml+json", 112: "senml+cbor",
   ]
 
+  /// The names in the IANA registry.
+  private static let mediaTypes: [UInt16: String] = [
+    0: "text/plain; charset=utf-8", 40: "application/link-format", 41: "application/xml",
+    42: "application/octet-stream", 47: "application/exi", 50: "application/json",
+    51: "application/json-patch+json", 52: "application/merge-patch+json", 60: "application/cbor",
+    110: "application/senml+json", 112: "application/senml+cbor",
+  ]
+
   private enum Kind: UInt8 { case con, non, ack, rst }
   private typealias Option = (UInt16, [UInt8])
 
@@ -83,6 +91,8 @@ struct CoAPModel: ProtocolModel {
     var id: UInt16
     var serverID: UInt16
     var token: [UInt8]
+    /// The host that the last request names, and the format of the last answer.
+    private var host, format: String?
 
     init(_ out: ConversationBuilder) {
       self.out = out
@@ -126,6 +136,7 @@ struct CoAPModel: ProtocolModel {
       out.client(Content(bytes(kind, method, id, options, body)), pause: pause)
       note(kind, options)
       out.cover("method.\(methods[method]!)")
+      host = options.first { $0.0 == 3 }.map { String(decoding: $0.1, as: UTF8.self) }
       if token.isEmpty { out.cover("token.empty") } else if token.count == 8 { out.cover("token.long") }
     }
 
@@ -134,6 +145,7 @@ struct CoAPModel: ProtocolModel {
       _ code: UInt8, _ options: [Option] = [], _ body: [UInt8] = [], kind: Kind = .ack, pause: UInt64 = 300
     ) {
       if kind != .ack { serverID &+= 1 }
+      format = options.first { $0.0 == 12 }.map { mediaTypes[$0.1.reduce(0) { $0 << 8 | UInt16($1) }]! }
       out.server(Content(bytes(kind, code, kind == .ack ? id : serverID, options, body)), pause: pause)
       note(kind, options)
       out.cover("code.\(shown(code))")
@@ -146,10 +158,11 @@ struct CoAPModel: ProtocolModel {
     }
 
     mutating func finish(_ request: String, _ code: UInt8?) {
-      guard let code else { return out.expect(ExpectedTransaction("coap", request: request, .unanswered)) }
+      guard let code else { return out.expect(ExpectedTransaction("coap", request: request, .unanswered, fields: details(["host": host]))) }
       out.expect(
         ExpectedTransaction(
-          "coap", request: request, response: "\(shown(code)) \(codes[code]!)", code < 0x80 ? .ok : .error))
+          "coap", request: request, response: "\(shown(code)) \(codes[code]!)", code < 0x80 ? .ok : .error,
+          fields: details(["host": host, "content_format": format])))
     }
 
     /// The common exchange of two messages.

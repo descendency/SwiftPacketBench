@@ -44,6 +44,8 @@ struct TACACSModel: ProtocolModel {
     var sequence: UInt8 = 0
     var version: UInt8 = 0xc0
     var flags: UInt8 = 0
+    /// The last words of the server, and the command that the session is about.
+    private var message, command: String?
 
     init(_ out: ConversationBuilder) {
       self.out = out
@@ -86,14 +88,22 @@ struct TACACSModel: ProtocolModel {
       try send(
         .authenticationReply, values: ["status": status, "flags": status == 5 ? 1 : 0],
         texts: ["server_msg": text])
+      // A question is not the result.
+      if !(3...5).contains(status) { message = text }
       out.cover("authentication.status.\(Self.statuses[status]!)")
     }
     mutating func more(_ text: String, abort: Bool = false) throws {
       try send(
         .authenticationContinue, values: ["flags": abort ? 1 : 0], texts: abort ? ["data": text] : ["user_msg": text])
     }
-    mutating func finish(_ request: String, _ response: String, ok: Bool) {
-      out.expect(ExpectedTransaction("tacacs", request: request, response: response, ok ? .ok : .error))
+    mutating func finish(_ request: String, _ response: String?, ok: Bool) {
+      let fields = details([
+        "user": "alice", "port": "tty1", "remote_addr": "10.0.0.9", "command": command, "message": message,
+      ])
+      out.expect(
+        ExpectedTransaction(
+          "tacacs", request: request, response: response, response == nil ? .unanswered : ok ? .ok : .error,
+          fields: fields))
     }
 
     /// Asks for a password, as a console login does.
@@ -109,8 +119,15 @@ struct TACACSModel: ProtocolModel {
       finish("authentication alice", Self.statuses[status]!, ok: status == 1)
     }
 
+    private mutating func note(_ arguments: [String]) {
+      command = arguments.filter { $0.hasPrefix("cmd=") || $0.hasPrefix("cmd-arg=") }
+        .map { String($0[$0.firstIndex(of: "=")!...].dropFirst()) }.joined(separator: " ")
+    }
+
     mutating func authorize(_ arguments: [String], _ status: UInt8, _ answer: [String] = [], text: String = "") throws {
       let command = arguments.first { $0.hasPrefix("cmd=") }.map { String($0.dropFirst(4)) } ?? ""
+      note(arguments)
+      message = text
       try send(
         .authorizationRequest,
         values: ["authen_method": 6, "priv_lvl": 15, "authen_type": 1, "authen_service": 1], texts: origin,
@@ -122,6 +139,7 @@ struct TACACSModel: ProtocolModel {
     }
 
     mutating func account(_ kind: UInt8, _ arguments: [String], _ status: UInt8 = 1) throws {
+      note(arguments)
       try send(
         .accountingRequest,
         values: ["flags": kind, "authen_method": 6, "priv_lvl": 15, "authen_type": 1, "authen_service": 1],
@@ -200,7 +218,7 @@ struct TACACSModel: ProtocolModel {
       try $0.reply(5, "Password: ")
       try $0.more("User left", abort: true)
       $0.out.cover("authentication.abort")
-      $0.out.expect(ExpectedTransaction("tacacs", request: "authentication alice", .unanswered))
+      $0.finish("authentication alice", nil, ok: false)
     },
     recipe("shell", 200) { try $0.authorize(["service=shell", "cmd="], 1, ["priv-lvl=15"]) },
     recipe("command", 300) { try $0.authorize(["service=shell", "cmd=show", "cmd-arg=version"], 1) },

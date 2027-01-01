@@ -21,8 +21,11 @@ from cryptography.hazmat.primitives.cmac import CMAC
 from FlowSecrets import Reader, need
 
 
-def item(kind, request, response, outcome):
+def item(kind, request, response, outcome, **fields):
+    """A transaction, with those of its fields that have a value."""
     found = {"kind": kind, "outcome": outcome}
+    if fields := {name: str(value) for name, value in fields.items() if value not in (None, "")}:
+        found["fields"] = fields
     if request is not None:
         found["request"] = request
     if response is not None:
@@ -190,14 +193,15 @@ def check_modbus(flow, _):
                 modbus_answer(entry[0], body, seen)
     found = []
     for body, unit, reply in asked:
-        text = f"{FUNCTIONS.get(body[0], f'FUNCTION_{body[0]}')} unit {unit}"
+        fields = {"function": FUNCTIONS.get(body[0], f"FUNCTION_{body[0]}"), "unit": unit}
+        text = f"{fields['function']} unit {unit}"
         if reply is None:
             seen.add("session.unanswered")
-            found.append(item("modbus", text, None, "unanswered"))
+            found.append(item("modbus", text, None, "unanswered", **fields))
         elif reply[0] & 0x80:
-            found.append(item("modbus", text, EXCEPTIONS[reply[1]], "error"))
+            found.append(item("modbus", text, EXCEPTIONS[reply[1]], "error", **fields))
         else:
-            found.append(item("modbus", text, "OK", "ok"))
+            found.append(item("modbus", text, "OK", "ok", **fields))
     return seen, found
 
 
@@ -233,6 +237,7 @@ def read_syslog(data, seen, found):
         if "-" in (host, app, process, name):
             seen.add("header.nil")
         source = f"{host} {app}"
+        program = app
         text = text[match.end():]
         if text[0] == "-":
             seen.add("data.none")
@@ -255,6 +260,7 @@ def read_syslog(data, seen, found):
                 seen.add("text.utf-8")
         else:
             seen.add("text.none")
+            content = ""
     elif match := BSD.match(text):
         seen.add("format.bsd")
         year, host, tag, process, content = match.groups()
@@ -262,6 +268,7 @@ def read_syslog(data, seen, found):
             seen.add("time.year")
         seen.add("tag.pid" if process else "tag.plain")
         source = f"{host} {tag}"
+        program = tag
         if re.fullmatch(r"%[A-Z]+-[0-7]-\d+", tag):
             seen.add("content.cisco")
         if tag == "CEF":
@@ -273,12 +280,13 @@ def read_syslog(data, seen, found):
         if len(re.findall(r'\b\w+=("[^"]*"|\S+)', content)) > 3 and tag == "fortigate":
             seen.add("content.key-value")
     else:
-        source = "-"
+        source, host, program = "-", None, None
         seen.add("format.no-header")
     if content.startswith("{"):
         json.loads(content)
         seen.add("content.json")
-    found.append(item("syslog", f"{facility}.{severity} {source}", None, "ok"))
+    found.append(item("syslog", f"{facility}.{severity} {source}", None, "ok", facility=facility, severity=severity,
+                      host=host, program=program, message=content.removeprefix("\ufeff").removeprefix(" ")))
 
 
 def check_syslog(flow, _):
@@ -416,7 +424,7 @@ class Time:
         if data[1] == 0:
             kiss = source.decode()
             self.seen.add("kiss." + kiss)
-            poll[1] = ("kiss " + kiss, "error")
+            poll[1] = ("kiss " + kiss, "error", {"stratum": 0})
             return
         if data[1] == 1:
             name = source.rstrip(b"\0").decode()
@@ -424,7 +432,7 @@ class Time:
         else:
             name = str(ipaddress.IPv4Address(source))
             self.seen.add("stratum.unsynchronized" if data[1] == 16 else "stratum.secondary")
-        poll[1] = (f"stratum {data[1]} {name}", "ok")
+        poll[1] = (f"stratum {data[1]} {name}", "ok", {"stratum": data[1], "ref_id": name})
 
     def control(self, side, data):
         self.seen.add("mode.control")
@@ -489,7 +497,7 @@ class Time:
                 self.time(side, time, data)
         for text, answer, *_ in self.polls.values():
             if answer:
-                self.found.append(item("ntp", text, *answer))
+                self.found.append(item("ntp", text, *answer[:2], **answer[2]))
             else:
                 self.seen.add("poll.unanswered")
                 self.found.append(item("ntp", text, None, "unanswered"))
@@ -639,6 +647,14 @@ def check_dhcp(flow, _):
                 need(80 in options, "no rapid commit")
             text = message + ("" if address == "0.0.0.0" else " " + address)
             pending[3]["response"] = text
+            words = pending[3]["fields"]
+            words.pop("server", None)
+            if address != "0.0.0.0":
+                words["assigned_addr"] = address
+            if 54 in options:
+                words["server"] = str(ipaddress.IPv4Address(options[54]))
+            if 51 in options:
+                words["lease_time"] = str(int.from_bytes(options[51], "big"))
             pending[3]["outcome"] = "error" if message in ("NAK", "LEASEUNKNOWN") else "ok"
             pending = None
             continue
@@ -666,7 +682,10 @@ def check_dhcp(flow, _):
             pending[4] = seconds
             continue
         text = f"{message} {hardware[:6].hex(':')}"
-        entry = item("dhcp", text, None, "ok" if message in ("DECLINE", "RELEASE") else "unanswered")
+        entry = item("dhcp", text, None, "ok" if message in ("DECLINE", "RELEASE") else "unanswered",
+                     mac=hardware[:6].hex(":"), host_name=options.get(12, b"").decode(),
+                     vendor_class=options.get(60, b"").decode(),
+                     server=ipaddress.IPv4Address(options[54]) if 54 in options else None)
         found.append(entry)
         pending = [number, message, relay, entry, seconds]
     if any(entry["outcome"] == "unanswered" for entry in found):
@@ -727,6 +746,15 @@ def read_coap(data):
     return kind, code, number, token, options, payload
 
 
+# The names in the IANA registry.
+MEDIA_TYPES = {
+    0: "text/plain; charset=utf-8", 40: "application/link-format", 41: "application/xml",
+    42: "application/octet-stream", 47: "application/exi", 50: "application/json",
+    51: "application/json-patch+json", 52: "application/merge-patch+json", 60: "application/cbor",
+    110: "application/senml+json", 112: "application/senml+cbor",
+}
+
+
 def check_coap(flow, _):
     seen, found = set(), []
     asked, waiting, watched, notices = {}, {}, {}, set()
@@ -778,7 +806,8 @@ def check_coap(flow, _):
                 seen.add("discovery.core")
             if 23 in values and whole(23) >> 4 == 0:
                 seen.add("block.early-size")
-            entry = item("coap", f"{METHODS[code]} {path}", None, "unanswered")
+            named = values[3][0].decode() if 3 in values else None
+            entry = item("coap", f"{METHODS[code]} {path}", None, "unanswered", host=named)
             found.append(entry)
             asked[number] = (data, token)
             need(token not in waiting or not waiting[token], "a token in use")
@@ -795,6 +824,7 @@ def check_coap(flow, _):
         text = f"{code >> 5}.{code & 31:02}"
         seen.add("code." + text)
         shown = f"{text} {COAP_CODES[text]}"
+        details = {"content_format": MEDIA_TYPES[whole(12)]} if 12 in values else {}
         outcome = "ok" if code < 128 else "error"
         if number in answered and answered[number] == data:
             seen.add("message.duplicate")
@@ -809,7 +839,7 @@ def check_coap(flow, _):
             seen.add("observe.notify")
             if kind == "NON":
                 seen.add("response.non-confirmable")
-            found.append(item("coap", "NOTIFY " + path, shown, outcome))
+            found.append(item("coap", "NOTIFY " + path, shown, outcome, **details))
             continue
         entry, sent, asked_as, wanted, content = request
         waiting[token] = None
@@ -835,6 +865,8 @@ def check_coap(flow, _):
             need(len(content) == 16 << (block & 7) if block & 8 else content, "a bad block")
             need((text == "2.31") == bool(block & 8), "a wrong end")
         entry["response"], entry["outcome"] = shown, outcome
+        if details:
+            entry.setdefault("fields", {}).update(details)
     if any(entry["outcome"] == "unanswered" for entry in found):
         seen.add("message.unanswered")
     return seen, found
@@ -1099,6 +1131,7 @@ class Routes:
         text = "NOTIFICATION " + name + (f"/{details[detail]}" if details else "")
         self.seen.add(f"error.{code}.{detail}" if details else f"error.{code}")
         request = text
+        fields = {}
         other = self.opens[1 - side]
         if code == 1:
             marker, size, kind = before[1][:16], int.from_bytes(before[1][16:18], "big"), before[1][18]
@@ -1107,7 +1140,7 @@ class Routes:
             need(other["bad"] == (detail if detail in (1, 3, 4, 6) else 0), "no mistake")
             need(detail != 11 or 9 in other["codes"], "no role")
             request = other["text"]
-            other["answer"] = (text, "error")
+            other["answer"] = (text, "error", {})
             return
         elif code == 3:
             need(before[0] == 1 - side and before[2] == detail, f"another mistake: {before[2]}")
@@ -1119,11 +1152,11 @@ class Routes:
             need(self.gap >= other["hold"] * 1_000_000, "the timer has not expired")
         elif code == 6 and detail in (2, 4) and len(data) > 2:
             need(data[2] == len(data) - 3, "a bad text")
-            data[3:].decode()
+            fields["reason"] = data[3:].decode()
             self.seen.add("shutdown.reason")
         elif code == 5:
             need(before[2] == "unexpected", "no mistake")
-        self.found.append(item("bgp", request, None if request == text else text, "error"))
+        self.found.append(item("bgp", request, None if request == text else text, "error", **fields))
 
     def run(self, flow):
         def size(data):
@@ -1157,11 +1190,11 @@ class Routes:
                 opened = self.open(side, body)
                 if self.opens[side]:
                     result = "unexpected"
-                    self.found.append(item("bgp", opened["text"], None, "unanswered"))
+                    self.found.append(item("bgp", opened["text"], None, "unanswered", **{"as": opened["as"]}))
                 else:
                     self.opens[side] = opened
                     if side and self.opens[0]:
-                        self.opens[0]["answer"] = (opened["text"], "ok")
+                        self.opens[0]["answer"] = (opened["text"], "ok", {"peer_as": opened["as"]})
             elif kind == 2:
                 early = sum(self.keepalives) == 0
                 try:
@@ -1192,7 +1225,8 @@ class Routes:
                     self.found.append(item("bgp", text, None, "ok"))
             before = (side, data, result)
         first = self.opens[0]
-        self.found.append(item("bgp", first["text"], *(first["answer"] or (None, "unanswered"))))
+        response, outcome, fields = first["answer"] or (None, "unanswered", {})
+        self.found.append(item("bgp", first["text"], response, outcome, **fields, **{"as": first["as"]}))
         if self.opens[1]:
             self.seen.add("peer.internal" if first["as"] == self.opens[1]["as"] else "peer.external")
         if min(self.keepalives) > 1:
@@ -1403,6 +1437,7 @@ def check_sip(flow, log):
             continue
         entry[1] = signal.status
         entry.append(signal.first.split(" ", 1)[1])
+        entry.append(signal.one("Server", ""))
         if getattr(asked, "wrong", False):
             need(signal.status == 403, "a wrong password is accepted")
         if asked.method == "INVITE":
@@ -1415,11 +1450,17 @@ def check_sip(flow, log):
     found = []
     for (_, _, method), (signal, status, *reason) in transactions.items():
         text = f"{method} {signal.uri}"
+        login_line = signal.one("Authorization", "") or signal.one("Proxy-Authorization", "")
+        user = re.search(r'username="([^"]*)"', login_line)
+        fields = {
+            "call_id": signal.one("Call-ID"), "from": re.search("<([^>]*)>", signal.one("From"))[1],
+            "to": re.search("<([^>]*)>", signal.one("To"))[1], "user_agent": signal.one("User-Agent", ""),
+            "user": user and user[1], "server": reason[1] if reason else None}
         if status is None:
             seen.add("transaction.unanswered")
-            found.append(item("sip", text, None, "unanswered"))
+            found.append(item("sip", text, None, "unanswered", **fields))
         else:
-            found.append(item("sip", text, reason[0], "ok" if status < 400 else "error"))
+            found.append(item("sip", text, reason[0], "ok" if status < 400 else "error", **fields))
     return seen, found
 
 

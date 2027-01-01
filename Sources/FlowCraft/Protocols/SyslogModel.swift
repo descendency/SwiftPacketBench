@@ -43,7 +43,9 @@ struct SyslogModel: ProtocolModel {
 
   private enum Form { case bsd, ietf }
 
-  private static func send(_ message: [UInt8], priority: Int, source: String, _ out: inout ConversationBuilder) {
+  private static func send(
+    _ message: [UInt8], priority: Int, source: [String] = [], text: String?, _ out: inout ConversationBuilder
+  ) {
     let (facility, severity) = (facilities[priority / 8], severities[priority % 8])
     out.cover("facility.\(facility)", "severity.\(severity)")
     if message.count > 1024 { out.cover("message.long") }
@@ -61,7 +63,11 @@ struct SyslogModel: ProtocolModel {
       if message.count > (out.client.contains(":") ? 1452 : 1472) { out.cover("message.fragmented") }
       out.client(Content(message))
     }
-    out.expect(ExpectedTransaction("syslog", request: "\(facility).\(severity) \(source)", .ok))
+    out.expect(ExpectedTransaction("syslog", request: "\(facility).\(severity) \(source.isEmpty ? "-" : source.joined(separator: " "))", .ok,
+        fields: details([
+          "facility": facility, "severity": severity, "host": source.first, "program": source.last,
+          "message": text,
+        ])))
   }
 
   private static func clock(_ out: inout ConversationBuilder) -> String {
@@ -74,7 +80,7 @@ struct SyslogModel: ProtocolModel {
     let mark = pid ? "\(tag)[\(out.number(300..<32000))]" : tag
     let time = "Nov 14 " + (year ? "2023 " : "") + clock(&out)
     let line = ["CEF", "LEEF"].contains(tag) ? "\(mark):\(text)" : "\(mark): \(text)"
-    send(Array("<\(priority)>\(time) \(host) \(line)".utf8), priority: priority, source: "\(host) \(tag)", &out)
+    send(Array("<\(priority)>\(time) \(host) \(line)".utf8), priority: priority, source: [host, tag], text: text, &out)
     out.cover("format.bsd", pid ? "tag.pid" : "tag.plain")
     if year { out.cover("time.year") }
   }
@@ -87,7 +93,7 @@ struct SyslogModel: ProtocolModel {
     let head = "<\(priority)>1 \(time) web1.example.test \(app) \(out.number(300..<32000)) \(id) "
     var bytes = Array((head + (data.isEmpty ? "-" : data.joined())).utf8)
     if let text { bytes += [32] + (mark ? [0xef, 0xbb, 0xbf] : []) + Array(text.utf8) } else { out.cover("text.none") }
-    send(bytes, priority: priority, source: "web1.example.test \(app)", &out)
+    send(bytes, priority: priority, source: ["web1.example.test", app], text: text, &out)
     out.cover("format.ietf", zone == "Z" ? "time.utc" : "time.offset")
     if data.isEmpty { out.cover("data.none") }
     if fraction { out.cover("time.fraction") }
@@ -141,7 +147,7 @@ struct SyslogModel: ProtocolModel {
     } + [
       Recipe("no-header", 3, ends: false) { out in
         // A relay must accept text without time and host.
-        send(Array("<13>Use the BFG!".utf8), priority: 13, source: "-", &out)
+        send(Array("<13>Use the BFG!".utf8), priority: 13, text: "Use the BFG!", &out)
         out.cover("format.no-header")
       },
       Recipe("ietf.plain", 60, ends: false) {

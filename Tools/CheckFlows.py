@@ -324,7 +324,9 @@ def check_http(flow, client, server, marks):
         transactions.append({
             "kind": "http", "request": f"{method} {target}",
             "response": f"{final.status_code} {reason}",
-            "outcome": "error" if final.status_code >= 400 else "ok"})
+            "outcome": "error" if final.status_code >= 400 else "ok",
+            "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
+                       if name in headers}})
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
             seen.add("websocket")

@@ -74,15 +74,16 @@ struct ModbusModel: ProtocolModel {
       out.cover("function.\(known ?? "user-defined")")
       if unit != 255 && unit != 0 { out.cover("session.gateway") }
       let text = "\(known ?? "FUNCTION_\(request[0])") unit \(unit)"
+      let fields = ["function": known ?? "FUNCTION_\(request[0])", "unit": String(unit)]
       guard let response else {
-        return out.expect(ExpectedTransaction("modbus", request: text, .unanswered))
+        return out.expect(ExpectedTransaction("modbus", request: text, .unanswered, fields: fields))
       }
       guard response[0] & 0x80 != 0 else {
-        return out.expect(ExpectedTransaction("modbus", request: text, response: "OK", .ok))
+        return out.expect(ExpectedTransaction("modbus", request: text, response: "OK", .ok, fields: fields))
       }
       let exception = exceptions[response[1]]!
       out.cover("exception.\(exception)")
-      out.expect(ExpectedTransaction("modbus", request: text, response: exception, .error))
+      out.expect(ExpectedTransaction("modbus", request: text, response: exception, .error, fields: fields))
     }
 
     func run(_ out: inout ConversationBuilder) {

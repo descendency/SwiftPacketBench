@@ -9,6 +9,7 @@ let usage = """
 
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
+  With --coverage, the report shows which of the generated behaviours the records tell.
   """
 
 /// The generator as a SwiftPacket packet sequence.
@@ -39,16 +40,22 @@ struct Report: Encodable {
   let flows, editedFlows, partialFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
-  /// Known shortcomings of SwiftFlow, with the number of transactions.
   let seconds: Double
   let peakMemoryMiB: Int
+  /// With `--coverage`, the share of the behaviours that the records show.
+  let coverage: [String: RecordCoverage.Row]?
 }
 
 func run(_ arguments: [String]) async throws -> [Report] {
   var values = arguments.makeIterator()
   var options = [String: String]()
   var paths = [String]()
+  var measuresCoverage = false
   while let value = values.next() {
+    if value == "--coverage" {
+      measuresCoverage = true
+      continue
+    }
     guard value.hasPrefix("--") else {
       paths.append(value)
       continue
@@ -103,7 +110,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
   let engine = FlowEngine(analyzers: registry, configuration: .init(packetEvents: false))
   var reports = [Report]()
   for workerCount in workers {
-    let verifier = Verifier()
+    let verifier = Verifier(measuresCoverage: measuresCoverage)
     var bus = FlowEventBus()
     bus.subscribe { verifier.receive($0) }
     let start = Date()
@@ -146,7 +153,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
         partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
         edited: verifier.edited,
-        seconds: seconds, peakMemoryMiB: peak))
+        seconds: seconds, peakMemoryMiB: peak, coverage: verifier.coverage?.rows))
   }
   return reports
 }

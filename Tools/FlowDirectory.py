@@ -1147,19 +1147,29 @@ def cut(body, start, sizes):
     return parts
 
 
+def origin(talk, user, port, address):
+    talk["fields"] = {"user": user.decode(), "port": port.decode(), "remote_addr": address.decode()}
+
+
+def tacacs_item(talk, request, response, outcome, message=b""):
+    fields = talk["fields"] | {"user": talk["user"], "command": talk.get("command"), "message": message.decode()}
+    return item("tacacs", request, response, outcome, {name: value for name, value in fields.items() if value})
+
+
 def authentication(talk, side, version, body, seen, items):
     if side:
         status, _, message, data = struct.unpack("!BBHH", body[:6])
-        cut(body, 6, (message, data))
+        words, _ = cut(body, 6, (message, data))
         name = STATUSES[status]
         seen.add("authentication.status." + name)
         if name.startswith("get"):
             talk["asked"] = name
         else:
-            items.append(item("tacacs", f"authentication {talk['user']}", name, "ok" if status == 1 else "error"))
+            items.append(tacacs_item(talk, f"authentication {talk['user']}", name, "ok" if status == 1 else "error", words))
     elif talk["count"] == 1:
         action, _, kind, service = body[:4]
-        user, _, _, data = cut(body, 8, body[4:8])
+        user, port, address, data = cut(body, 8, body[4:8])
+        origin(talk, user, port, address)
         talk["user"] = user.decode()
         method = METHODS[kind]
         need(version == (method != "ascii"), "a wrong version")
@@ -1174,7 +1184,7 @@ def authentication(talk, side, version, body, seen, items):
         if body[4] & 1:
             need(reason, "no reason")
             seen.add("authentication.abort")
-            items.append(item("tacacs", f"authentication {talk['user']}", None, "unanswered"))
+            items.append(tacacs_item(talk, f"authentication {talk['user']}", None, "unanswered"))
         elif talk["asked"] == "getuser":
             talk["user"] = text.decode()
 
@@ -1182,31 +1192,40 @@ def authentication(talk, side, version, body, seen, items):
 def authorization(talk, side, version, body, seen, items):
     if side:
         status, count, message, data = struct.unpack("!BBHH", body[:6])
-        cut(body, 6 + count, (message, data, *body[6 : 6 + count]))
+        words = cut(body, 6 + count, (message, data, *body[6 : 6 + count]))[0]
         name = RIGHTS[status]
         seen.add("authorization.status." + name)
-        text = " ".join(filter(None, ("authorization", talk["user"], talk["command"])))
-        items.append(item("tacacs", text, name, "ok" if status < 3 else "error"))
+        text = " ".join(filter(None, ("authorization", talk["user"], talk["command"].split(" ")[0])))
+        items.append(tacacs_item(talk, text, name, "ok" if status < 3 else "error", words))
     else:
         count = body[7]
         parts = cut(body, 8 + count, (*body[4:7], *body[8 : 8 + count]))
         values = dict(part.decode().split("=", 1) for part in parts[3:])
         need(values["service"] == "shell", "an unknown service")
-        talk["user"], talk["command"] = parts[0].decode(), values["cmd"]
+        origin(talk, *parts[:3])
+        talk["user"] = parts[0].decode()
+        talk["command"] = command(parts[3:])
         seen.add("authorization." + ("command" if values["cmd"] else "shell"))
+
+
+def command(parts):
+    words = [part.decode().partition("=") for part in parts]
+    return " ".join(value for name, _, value in words if name in ("cmd", "cmd-arg"))
 
 
 def accounting(talk, side, version, body, seen, items):
     if side:
         message, data, status = struct.unpack("!HHB", body[:5])
-        cut(body, 5, (message, data))
+        words, _ = cut(body, 5, (message, data))
         name = {1: "success", 2: "error", 33: "follow"}[status]
         seen.add("accounting.status." + name)
-        items.append(item("tacacs", f"accounting {talk['kind']} {talk['user']}", name, "ok" if status == 1 else "error"))
+        items.append(tacacs_item(talk, f"accounting {talk['kind']} {talk['user']}", name, "ok" if status == 1 else "error", words))
     else:
         count = body[8]
         parts = cut(body, 9 + count, (*body[5:8], *body[9 : 9 + count]))
         need(any(part.startswith(b"task_id=") for part in parts), "no task")
+        origin(talk, *parts[:3])
+        talk["command"] = command(parts[3:])
         talk["user"], talk["kind"] = parts[0].decode(), {2: "start", 4: "stop", 8: "watchdog"}[body[0]]
         seen.add("accounting." + talk["kind"])
 

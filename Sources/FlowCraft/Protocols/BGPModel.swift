@@ -174,7 +174,8 @@ struct BGPModel: ProtocolModel {
       send(true, 1, open(true), pause: 300)
       noteOpen()
       out.cover(local == remote ? "peer.internal" : "peer.external")
-      out.expect(ExpectedTransaction("bgp", request: "OPEN \(shown(false))", response: "OPEN \(shown(true))", .ok))
+      out.expect(ExpectedTransaction("bgp", request: "OPEN \(shown(false))", response: "OPEN \(shown(true))", .ok,
+          fields: ["as": String(local), "peer_as": String(remote)]))
       send(true, 4, [])
       send(false, 4, [])
     }
@@ -282,9 +283,12 @@ struct BGPModel: ProtocolModel {
       send(server, 3, [code, detail] + data, pause: pause)
       out.cover(errors[code]!.details.isEmpty ? "error.\(code)" : "error.\(code).\(detail)")
       let text = Self.text(code, detail)
+      let isShutdown = code == 6 && (detail == 2 || detail == 4) && data.count > 1
+      var fields = ["reason": isShutdown ? String(decoding: data.dropFirst(), as: UTF8.self) : nil]
+      if after?.hasPrefix("OPEN") == true { fields["as"] = String(server ? local : remote) }
       out.expect(
-        after.map { ExpectedTransaction("bgp", request: $0, response: text, .error) }
-          ?? ExpectedTransaction("bgp", request: text, .error))
+        after.map { ExpectedTransaction("bgp", request: $0, response: text, .error, fields: details(fields)) }
+          ?? ExpectedTransaction("bgp", request: text, .error, fields: details(fields)))
       out.conversation.ending = server ? .closedByServer : .closed
     }
   }
@@ -659,7 +663,7 @@ struct BGPModel: ProtocolModel {
       peers.noteOpen()
       // The server answers with a message that does not belong here.
       peers.send(true, 4, [], pause: 300)
-      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered))
+      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered, fields: ["as": String(peers.local)]))
       peers.notify(false, 5, 1)
     },
     recipe("error.5.2", 2) { peers in
@@ -667,14 +671,15 @@ struct BGPModel: ProtocolModel {
       peers.send(true, 1, peers.open(true), pause: 300)
       peers.noteOpen()
       peers.out.expect(
-        ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", response: "OPEN \(peers.shown(true))", .ok))
+        ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", response: "OPEN \(peers.shown(true))", .ok,
+          fields: ["as": String(peers.local), "peer_as": String(peers.remote)]))
       peers.finishTable(true)
       peers.notify(false, 5, 2)
     },
     recipe("error.5.3", 2) { peers in
       peers.establish()
       peers.send(false, 1, peers.open(false), pause: 5_000_000)
-      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered))
+      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered, fields: ["as": String(peers.local)]))
       peers.notify(true, 5, 3)
     },
     cease(1, 5, [0, 1, 1, 0, 0, 0, 2]),
@@ -683,7 +688,7 @@ struct BGPModel: ProtocolModel {
     recipe("error.6.5", 8) { peers in
       peers.send(false, 1, peers.open(false))
       peers.noteOpen()
-      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered))
+      peers.out.expect(ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", .unanswered, fields: ["as": String(peers.local)]))
       peers.notify(true, 6, 5)
     },
     recipe("error.6.7", 3) { peers in
@@ -691,7 +696,8 @@ struct BGPModel: ProtocolModel {
       peers.send(true, 1, peers.open(true), pause: 300)
       peers.noteOpen()
       peers.out.expect(
-        ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", response: "OPEN \(peers.shown(true))", .ok))
+        ExpectedTransaction("bgp", request: "OPEN \(peers.shown(false))", response: "OPEN \(peers.shown(true))", .ok,
+          fields: ["as": String(peers.local), "peer_as": String(peers.remote)]))
       peers.notify(false, 6, 7)
     },
     recipe("error.7.1", 2) { peers in

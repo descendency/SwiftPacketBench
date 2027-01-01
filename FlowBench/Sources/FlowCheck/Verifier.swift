@@ -38,6 +38,10 @@ final class Verifier: @unchecked Sendable {
   private(set) var outcomes = [String: Int]()
   private(set) var problems = [String]()
   private(set) var problemCount = 0
+  /// Nil unless asked for.
+  private(set) var coverage: RecordCoverage?
+
+  init(measuresCoverage: Bool = false) { coverage = measuresCoverage ? RecordCoverage() : nil }
 
   private func report(_ problem: String) {
     problemCount += 1
@@ -179,6 +183,7 @@ final class Verifier: @unchecked Sendable {
         partialFlows += 1
         return true
       }
+      coverage?.note(match.expected, found)
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
@@ -196,6 +201,12 @@ final class Verifier: @unchecked Sendable {
                 + "\(seen ?? "missing"), expected \(value)")
           }
         }
+        // These truth records say everything, so any other value is wrong.
+        for (name, field) in Self.details[item.kind] ?? [:] where item.fields?[name] == nil {
+          if let seen = twin.bufferText(field) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is \(seen), expected none")
+          }
+        }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       if let extra = left.first {
@@ -207,9 +218,35 @@ final class Verifier: @unchecked Sendable {
     }
   }
 
+  /// The detail fields by transaction type, for types whose truth records name every one.
+  private static let details: [String: [String: TransactionField]] = [
+    "http": ["host": .httpHost, "user_agent": .httpUserAgent],
+    "sip": [
+      "call_id": .sipCallID, "from": .sipFrom, "to": .sipTo, "user": .sipUser, "user_agent": .sipUserAgent,
+      "server": .sipServer,
+    ],
+    "dhcp": [
+      "mac": .dhcpClientHardware, "host_name": .dhcpHostName, "vendor_class": .dhcpVendorClass,
+      "assigned_addr": .dhcpAddress, "server": .dhcpServer, "lease_time": .dhcpLeaseSeconds,
+    ],
+    "ntp": ["stratum": .ntpStratum, "ref_id": .ntpReference],
+    "syslog": [
+      "facility": .syslogFacility, "severity": .syslogSeverity, "host": .syslogHost, "program": .syslogProgram,
+      "message": .syslogMessage,
+    ],
+    "coap": ["host": .coapHost, "content_format": .coapContentFormat],
+    "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
+    "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
+    "tacacs": [
+      "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
+      "message": .tacacsMessage,
+    ],
+  ]
+
   /// SwiftFlow's value for a field in the truth file, whose names follow Zeek.
   private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
-    switch name {
+    if let field = details[found.type]?[name] { return found.bufferText(field) }
+    return switch name {
     case "server_name": found.bufferText(.tlsSni)
     case "version": found.bufferText(.tlsVersion)
     case "cipher": found.bufferText(found.type == "krb5" ? .krbCipher : .tlsCipher)

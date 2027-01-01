@@ -145,10 +145,14 @@ struct HTTPModel: ProtocolModel {
     var body = Body.none
   }
 
+  private static func agent(_ out: ConversationBuilder) -> String {
+    out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"
+  }
+
   private static func send(_ request: Request, _ out: inout ConversationBuilder) {
     var headers: [Header] = [("Host", request.method == "CONNECT" ? request.target : out.site ?? host)]
     if !request.headers.contains(where: { $0.0 == "User-Agent" }) {
-      headers.append(("User-Agent", out.server.contains(":") ? "curl/8.4.0" : "Mozilla/5.0 (bench)"))
+      headers.append(("User-Agent", agent(out)))
     }
     headers += request.headers
     if out.fit != nil, case .none = request.body {
@@ -196,10 +200,15 @@ struct HTTPModel: ProtocolModel {
   private static func finish(
     _ request: Request, _ status: Int, _ out: inout ConversationBuilder
   ) {
+    func own(_ name: String) -> String? { request.headers.first { $0.0 == name }?.1 }
     out.expect(
       ExpectedTransaction(
         "http", request: "\(request.method) \(request.target)",
-        response: "\(status) \(reasons[status]!)", status >= 400 ? .error : .ok))
+        response: "\(status) \(reasons[status]!)", status >= 400 ? .error : .ok,
+        fields: details([
+          "host": request.method == "CONNECT" ? request.target : out.site ?? host,
+          "user_agent": own("User-Agent") ?? agent(out),
+        ])))
   }
 
   private static func exchange(
@@ -424,7 +433,8 @@ struct HTTPModel: ProtocolModel {
       let request = Request(method: "POST", target: "/upload")
       let body = Content(fill: 101, count: max(1, out.upSize()))
       var headers: [Header] = [
-        ("Host", out.site ?? host), ("Content-Type", "application/octet-stream"), ("Expect", "100-continue"),
+        ("Host", out.site ?? host), ("User-Agent", agent(out)), ("Content-Type", "application/octet-stream"),
+        ("Expect", "100-continue"),
       ]
       _ = frame(.length(body), &headers)
       out.client(Content(head("POST /upload HTTP/1.1", headers)))
@@ -644,7 +654,7 @@ struct HTTPModel: ProtocolModel {
     recipe("status.408", 5, ends: true) { out in
       // The client stops in the middle of its body.
       let request = Request(method: "POST", target: "/slow")
-      var content = Content(head("POST /slow HTTP/1.1", [("Host", out.site ?? host), ("Content-Length", "1000")]))
+      var content = Content(head("POST /slow HTTP/1.1", [("Host", out.site ?? host), ("User-Agent", agent(out)), ("Content-Length", "1000")]))
       content.append(fill: 115, count: 400)
       out.client(content)
       out.cover("method.POST", "target.origin", "body.request.length", "connection.close")
@@ -660,7 +670,7 @@ struct HTTPModel: ProtocolModel {
         Content(
           head(
             "PUT /large HTTP/1.1",
-            [("Host", out.site ?? host), ("Content-Length", "5000000"), ("Expect", "100-continue")])))
+            [("Host", out.site ?? host), ("User-Agent", agent(out)), ("Content-Length", "5000000"), ("Expect", "100-continue")])))
       out.cover("method.PUT", "target.origin", "connection.close")
       reply(417, [("Connection", "close")], short("no"), to: &out)
       finish(request, 417, &out)
