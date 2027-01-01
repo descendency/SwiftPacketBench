@@ -101,6 +101,14 @@ struct BGPModel: ProtocolModel {
     let afi: UInt16
     let safi: UInt8
     var bytes: [UInt8] { be(afi) + [safi] }
+    /// The name with the words of the IANA registries.
+    var title: String {
+      [
+        "ipv4-labeled": "ipv4-labeled-unicast", "ipv6-labeled": "ipv6-labeled-unicast",
+        "ipv4-flowspec": "ipv4-flow-specification", "route-target": "ipv4-route-target",
+        "link-state": "bgp-ls-link-state",
+      ][name] ?? name
+    }
     static let v4 = Family(name: "ipv4-unicast", afi: 1, safi: 1)
     static let v6 = Family(name: "ipv6-unicast", afi: 2, safi: 1)
     static let evpn = Family(name: "l2vpn-evpn", afi: 25, safi: 70)
@@ -241,7 +249,7 @@ struct BGPModel: ProtocolModel {
       send(server, 2, [0, 0] + be(UInt16(list.count)) + list, pause: 200)
       note(value)
       out.cover("restart.end-of-rib")
-      out.expect(ExpectedTransaction("bgp", request: "End-of-RIB \(family.name)", .ok))
+      out.expect(ExpectedTransaction("bgp", request: "End-of-RIB \(family.title)", .ok))
     }
 
     mutating func reach(

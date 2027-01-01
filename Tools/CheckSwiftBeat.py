@@ -4,11 +4,10 @@
 Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
 Runs `swiftbeat logs` on example captures and checks conn.log, http.log, dns.log, ssl.log, x509.log,
-ssh.log, quic.log and the logs of mail, FTP, SMB, Kerberos, LDAP and databases field by field. In
+ssh.log, quic.log and the logs with a line for each command field by field. In
 weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
 entry. The EVE file must have the same records as these logs.
-Records that SwiftBeat is known to leave out are counted by reason. Other differences are grouped
-by kind, and give exit status 1.
+Differences are grouped by kind, and give exit status 1.
 """
 
 import argparse
@@ -27,19 +26,15 @@ STATES = {
 }
 COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
-    "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"}
+    "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
+    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs")}
 LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", *COMMANDS.values())
-# SwiftPacket 0.7 has no names for these, so either form is right.
-NUMBERS = {
-    "TLS_PSK_WITH_AES_128_GCM_SHA256": "0x00A8", "TLS_RSA_WITH_3DES_EDE_CBC_SHA": "0x000A",
-    "TLS_RSA_WITH_RC4_128_SHA": "0x0005"}
-SILENT = ("tacacs", "ntp", "syslog", "sip", "dhcp", "bgp", "modbus", "coap")
+TACACS_SECRET = "bench-secret"
 
 
 class Differences:
     def __init__(self):
         self.kinds = collections.OrderedDict()
-        self.gaps = collections.Counter()
         self.fields = 0
 
     def add(self, kind, flow, expected, found):
@@ -105,23 +100,10 @@ def check_connection(flow, row, differences):
     if missing(flow):
         return
     # The last protocol names the service, such as TLS after STARTTLS.
-    kinds = [item["kind"] for item in flow["transactions"] if not gap(flow, item)]
+    kinds = [item["kind"] for item in flow["transactions"]]
     service = "ssl" if "tls" in kinds else kinds[-1] if kinds else None
-    if service == "quic" and state == "S0" and row.get("service") is None:
-        differences.gaps["service of a QUIC handshake without an answer: fixed after SwiftFlow 0.15.0"] += 1
-    elif service and row.get("service") != service:
+    if service and row.get("service") != service:
         differences.add("conn.log service", flow, service, row.get("service"))
-
-
-def gap(flow, item):
-    """Why SwiftBeat is known to leave a transaction out, or None."""
-    if item["kind"] in SILENT:
-        return f"{item['kind']}: SwiftFlow has no analyzer"
-    if item["kind"] == "krb5" and flow["transport"] == "udp":
-        return "krb5: nothing is reported over UDP before SwiftFlow 0.16"
-    if item["kind"] == "mysql" and "session.compressed" in flow["behaviours"]:
-        return "mysql: nothing is reported from a compressed session"
-    return None
 
 
 def check_rows(log, flow, expected, found, differences):
@@ -149,12 +131,10 @@ def check_rows(log, flow, expected, found, differences):
         differences.add(f"{log}.log extra record", flow, None, row)
 
 
-def expected_rows(flow, left_out):
+def expected_rows(flow):
     """The rows of every log that a flow must give, by log."""
     rows = collections.defaultdict(list)
     for item in flow["transactions"]:
-        if item in left_out:
-            continue
         kind, values = item["kind"], item.get("fields") or {}
         request, response = item.get("request") or "", item.get("response") or ""
         if kind in ("http", "http2"):
@@ -169,8 +149,6 @@ def expected_rows(flow, left_out):
         elif kind == "tls":
             # Samples of other protocols have no values to compare.
             row = {name: values.get(name) for name in LOGGED[kind]} if values else {}
-            if row.get("cipher") in NUMBERS:
-                row["cipher"] = NUMBERS[row["cipher"]]
             rows["ssl"].append(row)
             if "certificate" in values:
                 rows["x509"].append({f"certificate.{name}": values[name] for name in ("subject", "issuer")})
@@ -193,23 +171,14 @@ def check_weird(flow, rows, differences):
     names = collections.Counter(row["name"] for row in rows)
     lost = bool(missing(flow))
     reported = bool(names.pop("content_gap", 0))
-    if reported and not lost:
+    if reported != lost:
         differences.add("weird.log content_gap", flow, lost, reported)
-    elif lost and not reported:
-        # SwiftFlow 0.15 reports a gap only if data follows it.
-        differences.gaps["weird.log has no content_gap for lost bytes"] += 1
     if flow.get("protocol", "").startswith("opaque"):
         return  # Random bytes on the port of a protocol are not valid messages of it.
     for row in rows:
         if row["name"] == "content_gap":
             continue
-        # SwiftPacket 0.7 reads each NTP message as one about time, and takes a SIP keep-alive for a request.
-        known = {"ntp": "NTP: ", "sip": "SIP: malformed: invalid SIP start line"}.get(flow.get("protocol"))
-        about_time = not {"mode.control", "mode.private"} & set(flow["behaviours"])
-        if known and row.get("addl", "").startswith(known) and not (known[0] == "N" and about_time):
-            differences.gaps[f"weird.log calls valid {known[:3]} messages broken"] += 1
-        else:
-            differences.add(f"weird.log {row['name']}", flow, None, row)
+        differences.add(f"weird.log {row['name']}", flow, None, row)
 
 
 # The fields of EVE and those of the logs with the same content.
@@ -264,8 +233,6 @@ def compare(truth, folder):
     records = collections.defaultdict(list)
     for name in LOGS:
         for row in logs[name]:
-            if row.get("cipher") in NUMBERS:
-                row["cipher"] = NUMBERS[row["cipher"]]
             records[name, row["uid"]].append(row)
     weird = collections.defaultdict(list)
     for row in logs["weird"]:
@@ -292,12 +259,7 @@ def compare(truth, folder):
         # Bytes that the capture lacks may hide or cut any message.
         if missing(flow):
             continue
-        left_out = []
-        for item in flow["transactions"]:
-            if (reason := gap(flow, item)) and not mine.get(COMMANDS.get(item["kind"])):
-                differences.gaps[reason] += 1
-                left_out.append(item)
-        wanted = expected_rows(flow, left_out)
+        wanted = expected_rows(flow)
         for row in mine["dns"]:
             row["answers"] = len(row.get("answers") or [])
         # The truth has the first certificate of a chain, but not the others.
@@ -344,18 +306,17 @@ def main():
             [options.bench, "flows", *inputs, "--seed", options.seed, "--truth", truth, capture],
             check=True, stdout=subprocess.DEVNULL)
         subprocess.run(
-            [options.swiftbeat, "logs", "-r", capture, "--log-dir", folder, "--json", "--eve", folder / "eve.json"],
+            [options.swiftbeat, "logs", "-r", capture, "--tacacs-secret-file", pathlib.Path(name) / "secret", "--log-dir", folder, "--json", "--eve", folder / "eve.json"],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         capture.unlink()
         return run, folder, truth
 
     with tempfile.TemporaryDirectory() as name, concurrent.futures.ThreadPoolExecutor(3) as pool:
+        (pathlib.Path(name) / "secret").write_text(TACACS_SECRET)
         for run, folder, truth in pool.map(produce, runs.items()):
             flows, logs, edited, differences = compare(truth, folder)
             totals = ", ".join(f"{len(rows)} {log}" for log, rows in logs.items() if rows)
             print(f"{run}: {len(flows)} flows against {totals} records, and {differences.fields} fields of transactions")
-            for reason, count in sorted(differences.gaps.items()):
-                print(f"  not logged {reason} ({count})")
             for flow, row in edited.items():
                 print(f"  edited {flow}: {row}")
             for kind, (count, example) in differences.kinds.items():

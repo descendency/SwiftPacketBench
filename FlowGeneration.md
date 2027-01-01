@@ -370,12 +370,9 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The comparison needs a SwiftFlow later than 0.15. Version 0.15 reports no Kerberos over UDP, and gives up on a QUIC handshake with a retry on a slow path. SwiftFlow has these known gaps, which `flow-check` counts under `gaps` without failing:
+The comparison needs SwiftFlow 0.17, the first version with records for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP and compressed MySQL sessions. The check knows the secret of the TACACS+ servers, because without it the sessions stay encrypted. There are no known gaps.
 
-- It has no analyzer for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
-- It reports nothing from a compressed MySQL session.
-
-On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow apart from those gaps.
+On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow.
 
 ### Compare SwiftBeat's logs
 
@@ -383,6 +380,7 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 
 - `conn.log`, `http.log`, `dns.log`, `ssl.log`, `x509.log`, `ssh.log` and `quic.log`
 - `smtp.log`, `imap.log`, `pop3.log`, `ftp.log`, `smb.log`, `kerberos.log`, `ldap.log`, `mysql.log`, `postgresql.log` and `redis.log`
+- `sip.log`, `dhcp.log`, `ntp.log`, `syslog.log`, `bgp.log`, `modbus.log`, `coap.log` and `tacacs.log`
 
 In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is only compared with EVE and not with the expected records.
 
@@ -390,15 +388,7 @@ In `weird.log`, each gap must belong to a connection that lost bytes, and valid 
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs a SwiftBeat later than 0.40. With that, all records of about 40,000 flows match for each of two seeds, about 260,000 fields of transactions each time. Known gaps are counted and printed without failing:
-
-| Gap | Cause |
-| --- | --- |
-| No log for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, apart from `conn.log` | SwiftFlow has no analyzers for them |
-| Nothing from a compressed MySQL session | SwiftFlow does not decompress it |
-| No Kerberos over UDP, no service `quic` for a handshake without an answer, and no `content_gap` if the last bytes before a FIN are lost | Fixed after SwiftFlow 0.15 |
-| `weird.log` calls control and private messages of NTP and keep-alives of SIP broken | SwiftPacket 0.7 reads them as time messages and requests |
-| `TLS_PSK_WITH_AES_128_GCM_SHA256`, `TLS_RSA_WITH_3DES_EDE_CBC_SHA` and `TLS_RSA_WITH_RC4_128_SHA` appear as numbers | SwiftPacket 0.7 has no names for them |
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.42. With that, all records of about 40,000 flows match for each of three seeds, and there are no known gaps. For HTTP/1.1, DNS, Redis, IMAP, POP3 and the eight newest logs, the expected records hold only the request, the response and the outcome, so other columns are not compared.
 
 ## Limits
 
@@ -455,3 +445,11 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 39 | Faster worker choice and a longer queue in `ParallelPipeline`, and a performance review | Done |
 | 40 | Speed of every protocol decoder, and faster SIP and mail text | Done |
 | 41 | Faster decryption of QUIC, TLS and SSH, and faster reading of large captures | Done |
+| 42 | Records and logs in SwiftFlow and SwiftBeat for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP and compressed MySQL | Done |
+| 43 | Share of the generated behaviours that SwiftFlow reports, and more expected details | Next |
+| 44 | Every protocol inside TLS, and HTTP/3 inside QUIC, when keys are given | Planned |
+| 45 | Decrypted SMB and SSH, and sealed LDAP | Planned |
+| 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Planned |
+| 47 | NetFlow and IPFIX as flow records in SwiftFlow | Planned |
+| 48 | Remaining gaps, such as DHCP across parallel workers | Planned |
+| 49 | Live capture, and measurements on Linux | Planned |
