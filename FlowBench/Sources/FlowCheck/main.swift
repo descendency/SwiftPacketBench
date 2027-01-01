@@ -7,10 +7,12 @@ let usage = """
   Usage: flow-check [--profile FILE --count N] [--script FILE] [--incidents FILE] [--seed N]
                     [--workers LIST] [--secrets] [--coverage]
          flow-check flows.pcap flows.jsonl [--workers LIST] [--secrets] [--coverage]
+         flow-check --exporter FILE export.pcap export.jsonl
 
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
   With --secrets, SwiftFlow gets the key log and must report what is inside encrypted connections.
+  With --exporter, it reads the NetFlow or IPFIX messages of that exporter and compares every flow record.
   With --coverage, the report shows which of the generated behaviours the records tell.
   """
 
@@ -175,8 +177,17 @@ func run(_ arguments: [String]) async throws -> [Report] {
 do {
   let encoder = JSONEncoder()
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-  let reports = try await run(Array(CommandLine.arguments.dropFirst()))
-  print(String(decoding: try encoder.encode(reports), as: UTF8.self))
+  let arguments = Array(CommandLine.arguments.dropFirst())
+  let output: Data
+  if arguments.first == "--exporter" {
+    guard arguments.count == 4 else { throw Failure(usage) }
+    let files = arguments.dropFirst().map { URL(fileURLWithPath: $0) }
+    let settings = try JSONDecoder().decode(ExportSettings.self, from: Data(contentsOf: files[0]))
+    output = try encoder.encode(try await checkExports(files[1], truth: files[2], settings: settings, workers: [0, 4]))
+  } else {
+    output = try encoder.encode(try await run(arguments))
+  }
+  print(String(decoding: output, as: UTF8.self))
 } catch {
   FileHandle.standardError.write(Data("Flow check failed: \(error)\n".utf8))
   exit(1)

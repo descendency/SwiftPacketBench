@@ -390,7 +390,7 @@ def verify(capture, export, truth, settings):
     with open(truth) as file:
         expected = [json.loads(line) for line in file]
     metered, skipped = meter(capture, settings)
-    bare = [{key: value for key, value in item.items() if key not in ("exportMicrosecond", "lost", "application")}
+    bare = [{key: value for key, value in item.items() if key not in ("exportMicrosecond", "lost", "unread", "application")}
             for item in expected]
     if settings["format"] != "ipfix":
         for item in metered:
@@ -404,7 +404,7 @@ def verify(capture, export, truth, settings):
     for data in found:
         collector.read(data)
     check(not collector.unread, "records without any template")
-    arrived = [{key: value for key, value in item.items() if key not in ("exportMicrosecond", "lost")}
+    arrived = [{key: value for key, value in item.items() if key not in ("exportMicrosecond", "lost", "unread")}
                for item in expected if not item.get("lost")]
     if settings["format"] != "ipfix":
         for item in arrived:

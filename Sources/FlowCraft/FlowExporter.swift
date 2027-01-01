@@ -115,6 +115,8 @@ public struct ExportedRecord: Codable, Equatable, Sendable {
   public var exportMicrosecond: UInt64
   /// The message with this record never arrived.
   public var lost: Bool?
+  /// No template had arrived before this record, so a collector cannot read it.
+  public var unread: Bool?
 }
 
 /// Meters packets as a router does, and writes NetFlow or IPFIX messages.
@@ -163,6 +165,8 @@ public struct FlowExporter: Sendable {
   private var flowCount: UInt32 = 0
   private var nextTemplate: UInt64
   private var sentTemplate = false
+  /// Whether the collector can read records.
+  private var hasTemplate = false
   private var names = Set<String>()
   private var rng = FixtureRandom(seed: 0x5eed)
   private var writer: FrameWriter
@@ -498,7 +502,7 @@ public struct FlowExporter: Sendable {
         sets += ipfix ? [(set(3, options.flatMap { $0 }), 0)] : options.map { (set(1, $0), 1) }
         sets += optionSets()
       }
-      message(sets, records: [])
+      if message(sets, records: []) { hasTemplate = true }
       sentTemplate = true
       nextTemplate = clock + (settings.templateSeconds ?? 60) * 1_000_000
     }
@@ -548,7 +552,9 @@ public struct FlowExporter: Sendable {
     return bytes
   }
 
-  private mutating func message(_ sets: [(bytes: [UInt8], records: Int)], records: [ExportedRecord]) {
+  /// Returns whether the message arrives.
+  @discardableResult
+  private mutating func message(_ sets: [(bytes: [UInt8], records: Int)], records: [ExportedRecord]) -> Bool {
     let count = sets.reduce(0) { $0 + $1.records }
     let body = sets.flatMap(\.bytes)
     let seconds = UInt32(truncatingIfNeeded: epoch + clock / 1_000_000)
@@ -582,9 +588,10 @@ public struct FlowExporter: Sendable {
       record.exportMicrosecond = clock
       if settings.format != .ipfix { record.endReason = 0 }
       if lost { record.lost = true }
+      if !lost, !hasTemplate, settings.format != .netflow5 { record.unread = true }
       return record
     }
-    guard !lost else { return }
+    guard !lost else { return false }
     if settings.container == .messages {
       output.append(GeneratedPacket(microsecond: clock, bytes: bytes, originalLength: bytes.count))
     } else if settings.transport == .tcp {
@@ -595,6 +602,7 @@ public struct FlowExporter: Sendable {
       try! writer.write(Content(bytes), from: 0, count: bytes.count, seq: 0, ack: 0, flags: [], change: nil, to: &frame)
       output.append(GeneratedPacket(microsecond: clock, bytes: frame, originalLength: frame.count))
     }
+    return true
   }
 
   /// One connection carries every message, and withdraws the templates at the end.
