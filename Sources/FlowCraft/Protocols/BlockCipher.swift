@@ -93,15 +93,19 @@ struct BlockCipher {
     return chain(zip(last, mask).map { $0 ^ $1 }, from: state)
   }
 
-  /// AES-CCM with an 11-byte nonce and a 16-byte tag (RFC 3610).
-  func seal(_ data: [UInt8], nonce: [UInt8], authenticating extra: [UInt8]) -> (tag: [UInt8], data: [UInt8]) {
-    precondition(nonce.count == 11 && !extra.isEmpty && extra.count < 0xff00)
-    var state = [0x7b] + nonce + be(UInt32(data.count))
+  /// AES-CCM (RFC 3610).
+  func seal(
+    _ data: [UInt8], nonce: [UInt8], authenticating extra: [UInt8], tag: Int = 16
+  ) -> (tag: [UInt8], data: [UInt8]) {
+    // The bytes that the nonce leaves hold the length and the counter.
+    let size = 15 - nonce.count
+    precondition((3...4).contains(size) && !extra.isEmpty && extra.count < 0xff00)
+    var state = [UInt8(0x40 | (tag - 2) << 2 | size - 1)] + nonce + be(UInt32(data.count)).suffix(size)
     encrypt(&state)
     state = chain(data, from: chain(be(UInt16(extra.count)) + extra, from: state))
     var result = data
     func stream(_ counter: UInt32) -> [UInt8] {
-      var block = [3] + nonce + be(counter)
+      var block = [UInt8(size - 1)] + nonce + be(counter).suffix(size)
       encrypt(&block)
       return block
     }
@@ -110,7 +114,20 @@ struct BlockCipher {
       let block = stream(UInt32(start / 16 + 1))
       for index in start..<min(start + 16, data.count) { result[index] ^= block[index - start] }
     }
-    return (zip(state, first).map { $0 ^ $1 }, result)
+    return (zip(state, first).prefix(tag).map { $0 ^ $1 }, result)
+  }
+
+  /// Whole blocks in CBC mode.
+  func chained(_ data: [UInt8], from start: [UInt8]) -> [UInt8] {
+    var result = [UInt8]()
+    result.reserveCapacity(data.count)
+    var state = start
+    for place in stride(from: 0, to: data.count, by: 16) {
+      for index in 0..<16 { state[index] ^= data[place + index] }
+      encrypt(&state)
+      result += state
+    }
+    return result
   }
 }
 
