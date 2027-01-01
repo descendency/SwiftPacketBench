@@ -819,6 +819,9 @@ class SSH:
         self.keystrokes = 0
         self.sftp = {}
         self.wrong_guess = False
+        self.inside = []
+        self.tried = None
+        self.forwards = []
         self.authenticated = False
 
     def run(self):
@@ -863,7 +866,20 @@ class SSH:
             self.seen.add("shell.keystrokes")
         item = {"kind": "ssh", "request": self.fields["client"], "response": self.fields["server"],
                 "outcome": "ok", "fields": self.fields}
-        return self.seen, [item]
+        return self.seen, [item] + self.inside
+
+    def record(self, kind, request, response, good, **fields):
+        """A transaction that only the secrets show."""
+        fields = {name: value for name, value in fields.items() if value is not None}
+        self.inside.append({"kind": kind, "request": request, "response": response,
+                            "outcome": "ok" if good else "error", "fields": fields, "inside": True})
+
+    def answer_login(self, response):
+        method, user, key = self.tried
+        if key is not None:
+            key = "SHA256:" + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip("=")
+        self.record("ssh-auth", f"{method} {user}", response,
+                    response in ("success", "accepted", "partial success"), user=user, key=key)
 
     def time(self, side):
         """When the next packet of one side is complete."""
@@ -1027,19 +1043,23 @@ class SSH:
 
     def login(self, side, kind, reader):
         if kind == 50:
-            need(reader.vector(4) and reader.vector(4) == b"ssh-connection", "a bad login")
+            user = reader.vector(4).decode()
+            need(user and reader.vector(4) == b"ssh-connection", "a bad login")
             method = reader.vector(4).decode()
             self.method, self.query = method, False
+            self.tried = (method, user, None)
             if method == "password":
                 self.change = reader.number(1)
                 reader.vector(4)
                 if self.change:
                     reader.vector(4)
                     self.seen.add("auth.password-change")
+                    self.tried = ("password-change", user, None)
             elif method == "publickey":
                 signed = reader.number(1)
                 name, blob = reader.vector(4), reader.vector(4)
                 need(Reader(blob).vector(4) == name, "another key type")
+                self.tried = ("publickey" if signed else "publickey-query", user, blob)
                 if signed:
                     need(Reader(reader.vector(4)).vector(4) == name, "another signature")
                 else:
@@ -1047,23 +1067,29 @@ class SSH:
             elif method == "keyboard-interactive":
                 reader.vector(4), reader.vector(4)
             elif method == "hostbased":
-                for _ in range(5):
-                    reader.vector(4)
+                values = [reader.vector(4) for _ in range(5)]
+                self.tried = (method, user, values[1])
             else:
                 need(method == "none", "an unknown login method")
             reader.end("a login")
             self.seen.add(f"auth.{method}")
         elif kind == 51:
             reader.vector(4)
-            self.seen.add("auth.partial-success" if reader.number(1) else "auth.failure")
+            partial = reader.number(1)
+            self.seen.add("auth.partial-success" if partial else "auth.failure")
+            self.answer_login("partial success" if partial else "failure")
         elif kind == 52:
             self.authenticated = True
+            self.answer_login("success")
             self.seen.add("auth.success")
         elif kind == 53:
             self.seen.add("auth.banner")
         elif kind == 60 and self.method == "publickey":
             need((reader.vector(4), reader.vector(4)) == self.query, "an answer for another key")
             self.seen.add("auth.publickey-query")
+            self.answer_login("accepted")
+        elif kind == 60 and self.method == "password":
+            self.answer_login("password expired")
 
     def ask_global(self, side, kind, reader):
         need(self.authenticated, "a request before login")
@@ -1073,9 +1099,17 @@ class SSH:
             known = {"keepalive@openssh.com": "keepalive", "hostkeys-00@openssh.com": "hostkeys"}
             self.seen.add(f"global.{known.get(name, name)}")
             self.asked = side if wants else None
+            self.forward = None
+            if "tcpip-forward" in name:
+                address, port = reader.vector(4).decode() or "*", reader.number(4)
+                self.forward = f"{name} {address}:{port}"
         else:
             need(self.asked == 1 - side, "an answer without a question")
             self.seen.add("global.success" if kind == 81 else "global.failure")
+            if self.forward:
+                rest = len(reader.data) - reader.place
+                text = f"port {reader.number(4)}" if rest == 4 else "OK"
+                self.record("ssh-forward", self.forward, text if kind == 81 else "refused", kind == 81)
 
     def channel(self, side, kind, reader):
         need(self.authenticated, "a channel before login")
@@ -1085,7 +1119,14 @@ class SSH:
             need(not any(item["numbers"].get(side) == number and item["closed"] != {0, 1}
                          for item in self.channels.values()), "a channel number is in use")
             self.channels[len(self.channels)] = {
-                "name": name, "numbers": {side: number}, "opener": side, "closed": set(), "exec": None}
+                "name": name, "numbers": {side: number}, "opener": side, "closed": set(), "exec": None,
+                "label": name, "count": [0, 0], "answer": None, "stream": [bytearray(), bytearray()]}
+            if name in ("direct-tcpip", "forwarded-tcpip"):
+                reader.take(8)
+                self.channels[len(self.channels) - 1]["label"] += f" {reader.vector(4).decode() or '*'}:{reader.number(4)}"
+            elif name.startswith("direct-streamlocal"):
+                reader.take(8)
+                self.channels[len(self.channels) - 1]["label"] += f" {reader.vector(4).decode()}"
             return
         number = reader.number(4)
         # The recipient's own number identifies the channel.
@@ -1103,20 +1144,27 @@ class SSH:
         elif kind == 92:
             item["closed"] = {0, 1}
             self.seen.add("channel.open-failure")
+            reader.number(4)
+            item["answer"] = f"open failed: {reader.vector(4).decode()}"
+            self.end_channel(item)
         elif kind == 93:
             self.seen.add("channel.window-adjust")
         elif kind == 94:
             data = reader.vector(4)
             self.seen.add("channel.data")
+            item["count"][side] += len(data)
             self.payload(item, side, data)
         elif kind == 95:
             need(reader.number(4) == 1, "an unknown stream")
+            item["count"][side] += len(reader.vector(4))
             self.seen.add("channel.extended-data")
         elif kind == 96:
             self.seen.add("channel.eof")
         elif kind == 97:
             item["closed"].add(side)
             self.seen.add("channel.close")
+            if item["closed"] == {0, 1}:
+                self.end_channel(item)
         elif kind == 98:
             name = reader.vector(4).decode()
             reader.number(1)
@@ -1124,8 +1172,27 @@ class SSH:
             item["request"] = name
             if name in ("exec", "subsystem"):
                 item["exec"] = reader.vector(4).decode()
+                item["label"] += f" {name} {item['exec']}"
+            elif name == "shell":
+                item["label"] += " shell"
+            elif name == "exit-status":
+                item["answer"] = f"exit {reader.number(4)}"
+            elif name == "exit-signal":
+                item["answer"] = f"signal {reader.vector(4).decode()}"
         elif kind == 100:
             self.seen.add("channel.request-failure")
+            item["answer"] = "refused"
+
+    def end_channel(self, item):
+        answer = item["answer"] or "closed"
+        sent = None
+        if (item["exec"] or "").startswith("scp -t"):
+            line, rest = bytes(item["stream"][0]).split(b"\n", 1)
+            _, size, name = line.split(b" ", 2)
+            need(len(rest) == int(size) + 1 and rest[-1] == 0, "a file of another size")
+            sent = f"{hashlib.sha256(rest[:-1]).hexdigest()} {int(size)} {name.decode()}"
+        self.record("ssh-channel", item["label"], answer, answer in ("closed", "exit 0"),
+                    orig_bytes=str(item["count"][0]), resp_bytes=str(item["count"][1]), sent_file=sent)
 
     def payload(self, item, side, data):
         if item["exec"] == "sftp":
@@ -1135,14 +1202,21 @@ class SSH:
                 size = int.from_bytes(stream[:4], "big")
                 self.file(side, stream[4], bytes(stream[5 : 4 + size]))
                 del stream[: 4 + size]
-        elif (item["exec"] or "").startswith("scp") and side == 0 and data.startswith(b"C0644 "):
-            self.seen.add("transfer.scp")
+        elif (item["exec"] or "").startswith("scp"):
+            item["stream"][side] += data
+            if side == 0 and data.startswith(b"C0644 "):
+                self.seen.add("transfer.scp")
         elif item["exec"] is None and item["name"] == "session" and side == 0 and len(data) == 1:
             self.keystrokes += 1
 
     def file(self, side, kind, body):
         if side == 0:
-            self.call = kind
+            self.call, self.asks = kind, Reader(body)
+            self.asks.number(4)
+            if kind == 6:
+                self.asks.vector(4)
+                need(self.asks.number(8) == len(self.moved), "a write at another place")
+                self.moved += self.asks.vector(4)
             return
         names = {(5, 103): "read", (6, 101): "write", (12, 104): "list", (18, 101): "manage",
                  (13, 101): "manage", (14, 101): "manage"}
@@ -1150,6 +1224,31 @@ class SSH:
             self.seen.add(f"sftp.{names[self.call, kind]}")
         if kind == 101 and int.from_bytes(body[4:8], "big") > 1:
             self.seen.add("sftp.error")
+        names = {16: "REALPATH", 17: "STAT", 18: "RENAME", 13: "REMOVE", 14: "MKDIR"}
+        answer = Reader(body)
+        answer.number(4)
+        if self.call in names:
+            text = [self.asks.vector(4).decode() for _ in range(2 if self.call == 18 else 1)]
+            response = "OK"
+            if kind == 104:
+                answer.number(4)
+                response = answer.vector(4).decode()
+            elif kind == 101 and answer.number(4):
+                response = answer.vector(4).decode()
+            self.record("sftp", " ".join([names[self.call], *text]), response, kind != 101 or not body[7])
+        elif self.call in (3, 11):
+            self.moved, self.path, self.listed = b"", self.asks.vector(4).decode(), self.call == 11
+            self.reads = self.call == 3 and self.asks.number(4) == 1
+        elif self.call == 5:
+            self.asks.vector(4)
+            need(self.asks.number(8) == len(self.moved), "a read at another place")
+            self.moved += answer.vector(4)
+        elif self.call == 4:
+            file = None
+            if not self.listed:
+                file = f"{hashlib.sha256(self.moved).hexdigest()} {len(self.moved)} {self.path}"
+            self.record("sftp", f"{'OPENDIR' if self.listed else 'OPEN'} {self.path}", "OK", True,
+                        received_file=file if self.reads else None, sent_file=None if self.reads else file)
 
 
 def check_ssh(client, server, marks, log):

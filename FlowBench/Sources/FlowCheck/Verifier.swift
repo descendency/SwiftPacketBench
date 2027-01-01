@@ -88,6 +88,9 @@ final class Verifier: @unchecked Sendable {
         } else {
           observed[key, default: []].append(flow)
         }
+      case .transaction(let transaction, _) where partial.contains(transaction.uid ?? ""):
+        // A lost packet can hold up the end of a connection for long after its flow.
+        break
       case .transaction(let transaction, _):
         transactions[transaction.uid ?? "", default: []].append(transaction)
       default: break
@@ -177,6 +180,9 @@ final class Verifier: @unchecked Sendable {
     settling.append(Match(expected: expected, uid: found.uid, details: found.details ?? ProtocolDetails()))
   }
 
+  /// Settled flows that lack bytes.
+  private var partial: Set<String> = []
+
   private func settle(final: Bool) {
     settling.removeAll { match in
       let found = transactions[match.uid] ?? []
@@ -192,6 +198,7 @@ final class Verifier: @unchecked Sendable {
         path.fromClient.missingBytes + path.fromServer.missingBytes > 0
       {
         partialFlows += 1
+        if !final { partial.insert(match.uid) }
         return true
       }
       coverage?.note(match.expected, found, match.details)
@@ -261,7 +268,7 @@ final class Verifier: @unchecked Sendable {
   ]
 
   /// The types whose truth records name every file.
-  private static let namesFiles: Set<String> = ["smb"]
+  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp"]
   private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
     found.files.first { $0.fromClient == fromClient }.map {
       ([$0.sha256, "\($0.totalBytes)"] + [$0.name].compactMap { $0 }).joined(separator: " ")
@@ -292,6 +299,10 @@ final class Verifier: @unchecked Sendable {
     case "helo": found.bufferText(.mailHelo)
     case "mailfrom": found.bufferText(.mailFrom)
     case "rcptto": found.bufferText(.mailTo)
+    case "user" where found.type == "ssh-auth": found.details["user"].first
+    case "key": found.details["key"].first
+    case "orig_bytes": "\(found.bytesOut)"
+    case "resp_bytes": "\(found.bytesIn)"
     case "user":
       found.bufferText(
         ["ldap": .ldapBindDN, "smb": .ntlmUser, "mysql": .dbUser, "pgsql": .dbUser][found.type] ?? .ftpUser)

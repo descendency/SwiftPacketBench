@@ -113,7 +113,6 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(HTTP2ConnectionAnalyzer.self)
   registry.register(HTTPConnectionAnalyzer.self)
   registry.register(secrets: secrets)
-  registry.register(SSHConnectionAnalyzer.self)
   registry.register(RESPConnectionAnalyzer.self)
   registry.register(DNSTCPConnectionAnalyzer.self)
   registry.register(KerberosConnectionAnalyzer.self)

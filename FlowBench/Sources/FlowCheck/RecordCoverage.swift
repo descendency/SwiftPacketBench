@@ -141,6 +141,8 @@ enum CoverageRule {
     case encoding
     /// How many records a connection has and when, which the records already tell together.
     case sequence
+    /// The algorithm of a code, which only somebody with its key can tell.
+    case key
   }
 
   /// The value, or another word for it, is a word at one of these places.
