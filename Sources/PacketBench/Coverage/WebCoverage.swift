@@ -253,6 +253,8 @@ extension DecodeCoverage {
       case .encryptedExtensions(let list):
         extensions(list)
         if hasEarly { shown.insert(list.contains { $0.type == 42 } ? "early-data.accepted" : "early-data.rejected") }
+        // The client sends all of its streams again.
+        if message.refusesEarlyData { web = HTTP3Connection() }
       case .certificate(_, let list): if !server, list.first?.certificate != nil { shown.insert("certificate.client") }
       case .newSessionTicket: shown.insert("ticket.new")
       case .other: shown.insert("handshake.unread")
