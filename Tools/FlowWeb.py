@@ -443,8 +443,8 @@ def check_http2(flow, log, secure):
         return seen | {"start.prior-knowledge"}, items
     _, item, turns = FlowSecrets.open_tls(turns, log)
     need(item["fields"].get("server_name"), "no server name")
-    seen, _ = HTTP2(True).run(join([(side, data) for side, _, data in turns]))
-    return seen | {"start.alpn"}, [item]
+    seen, items = HTTP2(True).run(join([(side, data) for side, _, data in turns]))
+    return seen | {"start.alpn"}, [item] + [dict(inner, inside=True) for inner in items]
 
 
 def join(turns):

@@ -105,10 +105,14 @@ public struct ConversationBuilder {
   mutating func server(_ content: Content, pause: UInt64 = 0) {
     send(Message(fromServer: true, content, pause: pause))
   }
-  /// A monitor sees no transactions inside TLS.
-  mutating func expect(_ transaction: ExpectedTransaction) {
+  /// Without the secrets, a monitor sees no transactions inside TLS. With them, a handshake can
+  /// tell more, as `opened` says.
+  mutating func expect(_ transaction: ExpectedTransaction, opened: ExpectedTransaction? = nil) {
     if secured == nil { conversation.transactions.append(transaction) }
+    conversation.decrypted.append(opened ?? transaction)
   }
+  /// A transaction that only the secrets show.
+  mutating func expectInside(_ transaction: ExpectedTransaction) { conversation.decrypted.append(transaction) }
   var isSecured: Bool { secured != nil }
   /// Position of the latest message, for follow-up connections.
   var lastMessage: Int { (secured ?? conversation.messages).count - 1 }

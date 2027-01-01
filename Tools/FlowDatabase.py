@@ -273,15 +273,13 @@ class MySQL:
                 for side, _, data in inner:
                     self.buffers[side] += data
                     self.drain(side)
-                self.items = [item]
+                self.items.insert(0, item)
                 break
         need(self.buffers == [b"", b""], "an incomplete packet")
         if self.query is not None and self.state != "ready":
             need(self.state == "reply", "an unfinished reply")
             self.report(None, "unanswered")
             self.seen.add("session.dropped")
-            if self.secure:
-                self.items.pop()
         return self.seen, self.items
 
     def unwrap(self, side, data):
@@ -465,7 +463,8 @@ class MySQL:
         return f"ERR({code}): {body[9:].decode()}"
 
     def report(self, response, outcome):
-        item = {"kind": "mysql", "request": self.query, "outcome": outcome, "fields": dict(self.fields)}
+        item = {"kind": "mysql", "request": self.query, "outcome": outcome, "fields": dict(self.fields),
+                "inside": self.secure}
         if response is not None:
             item["response"] = response
         self.items.append(item)
@@ -688,17 +687,19 @@ class Postgres:
         self.copying = None
         self.simple = None
 
+    inside = False
+
     def run(self, turns):
         for index, (side, _, data) in enumerate(turns):
             self.feed(side, data)
             if self.asked == "tls":
                 need(self.buffers == [b"", b""], "bytes before the TLS handshake")
                 _, item, inner = FlowSecrets.open_tls(turns[index + 1 :], self.log)
-                self.asked = None
+                self.asked, self.inside = None, True
                 for side, _, data in inner:
                     self.feed(side, data)
                 self.finish()
-                return self.seen | {"session.tls"}, [item]
+                return self.seen | {"session.tls"}, [item] + self.items
         self.finish()
         return self.seen, self.items
 
@@ -819,7 +820,7 @@ class Postgres:
     def report(self, text, response, outcome):
         if not text:
             return
-        item = {"kind": "pgsql", "request": text, "outcome": outcome, "fields": self.fields}
+        item = {"kind": "pgsql", "request": text, "outcome": outcome, "fields": self.fields, "inside": self.inside}
         if response is not None:
             item["response"] = response
         self.items.append(item)

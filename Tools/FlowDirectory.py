@@ -354,9 +354,8 @@ class Directory:
         need(buffers == [b"", b""], "an incomplete message")
 
     def report(self, asked, response, outcome, fields):
-        if not self.inside:
-            name = asked["name"] if asked["detail"] is None else f"{asked['name']} {asked['detail']}"
-            self.items.append(item("ldap", name, response, outcome, fields))
+        name = asked["name"] if asked["detail"] is None else f"{asked['name']} {asked['detail']}"
+        self.items.append(dict(item("ldap", name, response, outcome, fields), inside=self.inside))
 
     def message(self, side, data):
         parts = split(inner(data, 0x30))

@@ -212,6 +212,7 @@ struct QUICModel: ProtocolModel {
     recipe("stateless-reset", 5) { session in
       try session.run(Web("GET", "/", down: 500))
       _ = try session.ask(Web("GET", "/lost"))
+      session.note(Web("GET", "/lost"), nil, .unanswered)
       try session.quic.flush(false, pause: 5_000_000)
       session.quic.forget()
       session.isEnded = true
@@ -242,6 +243,7 @@ struct QUICModel: ProtocolModel {
       try session.quic.flush(false)
       session.quic.reset(true, stream, 0x10c)
       try session.quic.flush(true)
+      session.note(web, 200, .error)
       session.out.cover("stream.cancelled", "error.H3_REQUEST_CANCELLED", "status.200")
     },
     recipe("early-answer", 5) { session in
@@ -257,10 +259,14 @@ struct QUICModel: ProtocolModel {
       session.quic.reset(false, stream, 0x100)
       session.read(false)
       try session.quic.flush(false)
+      session.note(web, 413, .error)
       session.out.cover("stream.early-answer", "status.413", "error.H3_NO_ERROR")
     },
     recipe("stream-errors", 5) { session in
-      func fail(_ code: Int, _ stream: Int) throws {
+      func fail(_ code: Int, _ web: Web, sending size: Int? = nil, then body: [UInt8] = []) throws {
+        let stream = try session.ask(web, sending: size)
+        if !body.isEmpty { session.quic.write(false, stream, body, end: true) }
+        session.note(web, nil, .error)
         try session.quic.flush(false)
         session.quic.reset(true, stream, code)
         session.quic.stop(true, stream, code)
@@ -269,20 +275,18 @@ struct QUICModel: ProtocolModel {
         session.out.cover(webError(code))
       }
       try session.run(Web("GET", "/", down: 100))
-      try fail(0x10b, session.ask(Web("GET", "/busy")))
+      try fail(0x10b, Web("GET", "/busy"))
       session.out.cover("stream.refused")
-      try fail(0x102, session.ask(Web("GET", "/broken")))
-      try fail(0x110, session.ask(Web("GET", "/old-login")))
+      try fail(0x102, Web("GET", "/broken"))
+      try fail(0x110, Web("GET", "/old-login"))
       var tunnel = Web("CONNECT")
       tunnel.host = "mail.example.test:993"
-      try fail(0x10f, session.ask(tunnel))
+      try fail(0x10f, tunnel)
       // A request with an upper-case field, and one that ends inside its body.
       var bad = Web("GET", "/malformed")
       bad.fields = [HeaderField("X-Bad", "1", secret: true)]
-      try fail(0x10e, session.ask(bad))
-      let stream = try session.ask(Web("POST", "/short", up: 500), sending: 0)
-      session.quic.write(false, stream, [0] + varint(500) + [1, 2, 3], end: true)
-      try fail(0x10d, stream)
+      try fail(0x10e, bad)
+      try fail(0x10d, Web("POST", "/short", up: 500), sending: 0, then: [0] + varint(500) + [1, 2, 3])
     },
     recipe("shutdown", 60) { session in
       try session.run(Web("GET", "/", down: 100))
@@ -309,6 +313,8 @@ struct QUICModel: ProtocolModel {
         try session.flush(false)
         if index == 0 { try session.confirm() }
         let answer: [UInt8] = [0xc0, 12, 0, 1, 0, 1, 0, 0, 1, 0x2c, 0, 4, 198, 18, 0, UInt8(index + 1)]
+        session.out.expectInside(
+          ExpectedTransaction("dns", request: "A \(name).example.test", response: "NOERROR, 1 answer(s)", .ok))
         session.write(true, stream, vector16([0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0] + question + answer), end: true)
         try session.flush(true)
       }
@@ -328,6 +334,7 @@ struct QUICModel: ProtocolModel {
       if code == 0x109 || code == 0x10a {
         // The first words of the client are already wrong, so its request gets no answer.
         _ = try session.ask(Web("GET", "/", down: 200))
+        session.note(Web("GET", "/"), nil, .unanswered)
         try session.quic.flush(false)
         try session.confirm()
         return try session.close(true, code)
@@ -512,6 +519,11 @@ struct HTTP3Session: WebSession {
     return stream
   }
 
+  /// What a monitor with the secrets should report for a request.
+  mutating func note(_ web: Web, _ status: Int?, _ outcome: ExpectedTransaction.Outcome? = nil) {
+    out.expectInside(web.expected("http3", status, outcome))
+  }
+
   /// The first answer of the server also ends the handshake.
   mutating func confirm() throws {
     guard !isConfirmed else { return }
@@ -560,6 +572,7 @@ struct HTTP3Session: WebSession {
         data(true, left[index].1, size, end: left[index].0 == 0)
       }
     }
+    for (web, _) in open { note(web, web.status) }
     try settle()
   }
 
@@ -600,6 +613,7 @@ struct HTTP3Session: WebSession {
       quic.write(true, stream, [], end: true)
     }
     out.cover("status.200")
+    note(web, 200)
     try settle()
   }
 
@@ -626,6 +640,7 @@ struct HTTP3Session: WebSession {
     try quic.flush(false)
     quic.write(true, stream, [], end: true)
     out.cover("tunnel.udp", "status.200")
+    note(web, 200)
     try settle()
   }
 
@@ -641,6 +656,10 @@ struct HTTP3Session: WebSession {
     quic.write(true, stream, Self.frame(5, varint(number) + promise))
     head(true, stream, web.response)
     data(true, stream, web.download!, end: true)
+    note(web, 200)
+    var promised = other.expected("http3", refused ? nil : 200, refused ? .error : .ok)
+    promised.fields?["user_agent"] = nil
+    out.expectInside(promised)
     if refused {
       try settle()
       control(false, 3, varint(number), "CANCEL_PUSH")

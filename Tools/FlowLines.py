@@ -119,9 +119,7 @@ class Talk:
         return head.decode()
 
     def report(self, request, response, outcome, fields=None):
-        if self.inner:
-            return
-        item = {"kind": self.kind, "request": request, "outcome": outcome}
+        item = {"kind": self.kind, "request": request, "outcome": outcome, "inside": self.inner}
         if response is not None:
             item["response"] = response
         if fields:

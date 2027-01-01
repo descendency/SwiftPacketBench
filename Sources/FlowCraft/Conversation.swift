@@ -162,6 +162,8 @@ public struct Conversation: Equatable, Sendable {
   public var idle: UInt64 = 0
   public var idleBefore = 0
   public var transactions: [ExpectedTransaction] = []
+  /// What an analyzer with the secrets of `keyLog` should report instead.
+  public var decrypted: [ExpectedTransaction] = []
   /// Names from the protocol's behaviour list.
   public var behaviours: Set<String> = []
   /// The model that wrote the messages.

@@ -36,6 +36,14 @@ struct Web {
     return list + fields
   }
 
+  /// What an analyzer should report for this request.
+  func expected(_ kind: String, _ status: Int?, _ outcome: ExpectedTransaction.Outcome?) -> ExpectedTransaction {
+    ExpectedTransaction(
+      kind, request: method == "CONNECT" && tunnel == nil ? "CONNECT" : "\(method) \(path)",
+      response: status.map(String.init), outcome ?? ((status ?? 0) >= 400 ? .error : .ok),
+      fields: ["host": host, "user_agent": Self.agent])
+  }
+
   var response: [HeaderField] {
     var list = [HeaderField(":status", String(status)), HeaderField("server", "bench")]
     if let download { list += [HeaderField("content-type", "text/html; charset=utf-8"), HeaderField("content-length", String(download))] }

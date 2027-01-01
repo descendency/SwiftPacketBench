@@ -656,8 +656,14 @@ def check_flow(flow, proven):
     else:
         check(not truth["behaviours"], "behaviours without a transaction")
         return "transport only"
-    check(order(found) == order(truth["transactions"]),
-          f"transactions are {found}, expected {truth['transactions']}")
+    found, opened = FlowSecrets.views(found)
+    for items, wanted in ((found, truth["transactions"]), (opened, truth.get("decrypted"))):
+        if wanted is None:
+            check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
+        else:
+            check(order(items) == order(wanted),
+                  f"transactions are {[item for item in items if item not in wanted]}, "
+                  f"expected {[item for item in wanted if item not in items]}")
     claimed = set(truth["behaviours"])
     check(claimed <= seen, f"claims without evidence: {sorted(claimed - seen)}")
     proven[f"{kind}/{truth['transport']}"] |= claimed

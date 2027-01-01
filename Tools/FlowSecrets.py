@@ -11,6 +11,9 @@ import hmac
 import struct
 import zlib
 
+import dns.message
+import hpack
+
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
@@ -176,6 +179,7 @@ class TLS:
         # The same bytes in order, for protocols that start in clear text.
         self.turns = []
         self.web = True
+        self.hidden = {}
         self.requested = False
         self.early = None
         self.verify = [b"", b""]
@@ -295,7 +299,9 @@ class TLS:
         elif kind == 8:
             for number, value in extensions(reader):
                 if number == 16:
-                    self.seen.add(f"application.{Reader(Reader(value).vector(2)).vector(1).decode()}")
+                    protocol = Reader(Reader(value).vector(2)).vector(1).decode()
+                    self.hidden["next_protocol"] = protocol
+                    self.seen.add(f"application.{protocol}")
                 if number == 42:
                     self.early = "accepted"
         elif kind in (11, 25):
@@ -574,10 +580,12 @@ class TLS:
             self.seen.add("certificate.wildcard")
         elif self.name:
             need(self.name in hosts, "the certificate is for another host")
-        if not self.modern and not self.second:
-            self.fields["certificate"] = hashlib.sha256(chain[0]).hexdigest()
-            self.fields["subject"] = leaf.subject.rfc4514_string()
-            self.fields["issuer"] = leaf.issuer.rfc4514_string()
+        if not self.second:
+            # TLS 1.3 encrypts its certificates.
+            place = self.hidden if self.modern else self.fields
+            place["certificate"] = hashlib.sha256(chain[0]).hexdigest()
+            place["subject"] = leaf.subject.rfc4514_string()
+            place["issuer"] = leaf.issuer.rfc4514_string()
 
     def staple(self, data):
         need(data[0] == 0x30 and bytes.fromhex("2b0601050507300101") in data[:32], "not an OCSP answer")
@@ -679,16 +687,76 @@ def tls_result(tls, fields):
                        if side == 0 and not finished[1] and not tls.modern)
         outcome = "error" if rejected else "ok"
         response = f"{fields['version']}, {fields['cipher']}"
-    item = {"kind": "tls", "request": request, "outcome": outcome, "fields": fields}
+    item = {"kind": "tls", "request": request, "outcome": outcome, "fields": fields, "hidden": tls.hidden}
     if response:
         item["response"] = response
+    if tls.modern and not tls.finished[0] and any(side == 0 and level == 2 for side, level, _, _ in tls.alerts):
+        item["hidden_outcome"] = {"outcome": "error"}
     return item
+
+
+def web_requests(client, server):
+    """The requests inside a plain session of the TLS model, read as HTTP/1.1, HTTP/2 or DNS."""
+    items = []
+    if client.startswith(b"PRI * "):
+        asked, answers = {}, {}
+        for side, stream in enumerate((client[24:], server)):
+            table, frames = hpack.Decoder(), Reader(stream)
+            while frames:
+                size, kind, _, number = frames.number(3), frames.number(1), frames.number(1), frames.number(4)
+                body = frames.take(size)
+                if kind == 1:
+                    (answers if side else asked)[number] = dict(table.decode(body))
+        for number, fields in asked.items():
+            answer = answers.get(number)
+            items.append(({"kind": "http2", "request": f"{fields[':method']} {fields[':path']}",
+                           "fields": {"host": fields[":authority"]}}, answer and answer[":status"]))
+    elif client[:4] in (b"GET ", b"POST"):
+        def parts(stream):
+            while stream:
+                head, _, stream = stream.partition(b"\r\n\r\n")
+                first, *lines = head.decode().split("\r\n")
+                fields = dict(line.split(": ", 1) for line in lines)
+                yield first, fields
+                stream = stream[int(fields.get("Content-Length", 0)):]
+        answers = [first.split(" ", 1)[1] for first, _ in parts(server)]
+        for index, (first, fields) in enumerate(parts(client)):
+            items.append(({"kind": "http", "request": first.removesuffix(" HTTP/1.1"), "fields": {"host": fields["Host"]}},
+                          answers[index] if index < len(answers) else None))
+    else:
+        def messages(stream):
+            reader = Reader(stream)
+            while reader:
+                yield dns.message.from_wire(reader.vector(2))
+        questions, answers = list(messages(client)), list(messages(server))
+        need(len(questions) == len(answers), "a question without an answer")
+        for question, answer in zip(questions, answers):
+            need(question.is_response(answer), "an answer to another question")
+            name = question.question[0]
+            items.append(({"kind": "dns", "request": f"A {name.name.to_text(True)}"},
+                          f"NOERROR, {len(answer.answer)} answer(s)"))
+    for item, answer in items:
+        item.update({"response": answer, "outcome": "ok"} if answer else {"outcome": "unanswered"})
+        item["inside"] = True
+    return [item for item, _ in items]
+
+
+def views(items):
+    """The records of a monitor without the secrets, and of one that has them."""
+    marks = ("inside", "hidden", "hidden_outcome")
+    plain = [{name: value for name, value in item.items() if name not in marks} for item in items]
+    opened = [dict(part, **item.get("hidden_outcome", {})) for part, item in zip(plain, items)]
+    for part, item in zip(opened, items):
+        if item.get("hidden"):
+            part["fields"] = {**part["fields"], **item["hidden"]}
+    return [part for part, item in zip(plain, items) if not item.get("inside")], opened
 
 
 def check_tls(client, server, marks, log):
     tls = TLS(client, server, marks, log)
     seen, fields = tls.run()
-    return seen, [tls_result(tls, fields)]
+    readable = not tls.opaque and tls.answer is not None and any(tls.data)
+    return seen, [tls_result(tls, fields)] + (web_requests(*map(bytes, tls.data)) if readable else [])
 
 
 
