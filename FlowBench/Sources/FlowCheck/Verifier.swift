@@ -44,7 +44,11 @@ final class Verifier: @unchecked Sendable {
 
   private let hasSecrets: Bool
 
-  init(measuresCoverage: Bool = false, hasSecrets: Bool = false) {
+  /// How far times may be off, in microseconds. A real link delays packets.
+  private let tolerance: Double
+
+  init(measuresCoverage: Bool = false, hasSecrets: Bool = false, tolerance: Double = 1.5) {
+    self.tolerance = tolerance
     coverage = measuresCoverage ? RecordCoverage() : nil
     self.hasSecrets = hasSecrets
   }
@@ -160,8 +164,8 @@ final class Verifier: @unchecked Sendable {
     }
     if !sameTotals { faults.append("totals") }
     if found.state != state { faults.append("state \(found.state.rawValue)") }
-    if abs(start - Double(expected.firstMicrosecond)) >= 1.5 { faults.append("start \(start)") }
-    if abs(start + found.duration * 1e6 - end) >= 1.5 { faults.append("end") }
+    if abs(start - Double(expected.firstMicrosecond)) >= tolerance { faults.append("start \(start)") }
+    if abs(start + found.duration * 1e6 - end) >= tolerance { faults.append("end") }
     // Edits may change what a monitor should report. Show the result without a verdict.
     if expected.edited {
       editedFlows += 1

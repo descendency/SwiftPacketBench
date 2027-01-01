@@ -1,0 +1,58 @@
+name: Linux
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      packet:
+        description: Branch or tag of SwiftPacket
+        default: main
+      flow:
+        description: Branch or tag of SwiftFlow
+        default: main
+
+jobs:
+  live:
+    name: Tests, live capture and speed
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: swift:6.1
+      # Packet sockets and virtual interfaces need it.
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: SwiftPacketBench
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/SwiftPacket
+          ref: ${{ inputs.packet || 'main' }}
+          path: SwiftPacket
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/SwiftFlow
+          ref: ${{ inputs.flow || 'main' }}
+          path: SwiftFlow
+      - name: Install packages
+        run: apt-get update && apt-get install -y libpcap-dev iproute2 procps
+      - name: Computer
+        run: nproc; grep -m1 "model name" /proc/cpuinfo; free -h; uname -r
+      - name: Build
+        working-directory: SwiftPacketBench
+        run: |
+          swift build -c release --product swift-packet-bench
+          swift build -c release --package-path FlowBench --product flow-check
+      - name: Test
+        working-directory: SwiftPacketBench
+        run: swift test
+      - name: Records and speed from memory
+        working-directory: SwiftPacketBench
+        run: |
+          for name in office coverage browsing; do
+            FlowBench/.build/release/flow-check --profile Examples/flows-$name.json --count 4000 --secrets --workers 0,2,4 \
+              | grep -E '"(workers|packets|seconds|peakMemoryMiB)"'
+          done
+      - name: Live capture
+        working-directory: SwiftPacketBench
+        run: Tools/LiveCheck.sh "$PWD/FlowBench/.build/release/flow-check" 3000

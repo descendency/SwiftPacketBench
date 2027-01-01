@@ -7,12 +7,15 @@ let usage = """
   Usage: flow-check [--profile FILE --count N] [--script FILE] [--incidents FILE] [--seed N]
                     [--workers LIST] [--secrets] [--coverage]
          flow-check flows.pcap flows.jsonl [--workers LIST] [--secrets] [--coverage]
+         flow-check --live SEND,RECEIVE [--speed N] [--capture pcap|afpacket] [--profile FILE ...]
          flow-check --exporter FILE export.pcap export.jsonl
 
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
   With --secrets, SwiftFlow gets the key log and must report what is inside encrypted connections.
   With --exporter, it reads the NetFlow or IPFIX messages of that exporter and compares every flow record.
+  With --live, it sends the packets on one network interface and captures them on another that is connected to it.
+  At speed 1 it compares every record. At any other speed, or 0 for the highest, it measures what gets lost.
   With --coverage, the report shows which of the generated behaviours the records tell.
   """
 
@@ -50,7 +53,15 @@ struct Report: Encodable {
   let coverage: [String: RecordCoverage.Row]?
 }
 
-func run(_ arguments: [String]) async throws -> [Report] {
+private func check(_ verifier: Verifier, workers: Int) throws {
+  guard verifier.problemCount == 0 else {
+    throw Failure(
+      "\(verifier.problemCount) differences with \(workers) workers, "
+        + "\(verifier.matched) flows match\n" + verifier.problems.joined(separator: "\n"))
+  }
+}
+
+func run(_ arguments: [String]) async throws -> any Encodable {
   var values = arguments.makeIterator()
   var options = [String: String]()
   var paths = [String]()
@@ -69,7 +80,9 @@ func run(_ arguments: [String]) async throws -> [Report] {
       paths.append(value)
       continue
     }
-    guard ["--profile", "--count", "--script", "--incidents", "--seed", "--workers"].contains(value),
+    guard
+      ["--profile", "--count", "--script", "--incidents", "--seed", "--workers", "--live", "--speed", "--capture"]
+        .contains(value),
       options[value] == nil, let text = values.next()
     else { throw Failure(usage) }
     options[value] = text
@@ -124,6 +137,21 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(BGPConnectionAnalyzer.self)
   let engine = FlowEngine(
     analyzers: registry, configuration: .init(quic: .init(keyLog: secrets.tls), packetEvents: false))
+  if options["--live"] != nil {
+    guard capture == nil else { throw Failure(usage) }
+    let plan = try LivePlan(options)
+    var live = [LiveReport]()
+    for workerCount in workers {
+      let verifier = Verifier(measuresCoverage: false, hasSecrets: hasSecrets, tolerance: 50_000)
+      live.append(
+        try await checkLive(
+          plan,
+          stream: try FlowStream(profile: profile, flows: count, script: script, incidents: incidents, seed: seed),
+          engine: engine, workers: workerCount, verifier: verifier))
+      try check(verifier, workers: workerCount)
+    }
+    return live
+  }
   var reports = [Report]()
   for workerCount in workers {
     let verifier = Verifier(measuresCoverage: measuresCoverage, hasSecrets: hasSecrets)
@@ -151,11 +179,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
     }
     let seconds = Date().timeIntervalSince(start)
     verifier.finish()
-    guard verifier.problemCount == 0 else {
-      throw Failure(
-        "\(verifier.problemCount) differences with \(workerCount) workers, "
-          + "\(verifier.matched) flows match\n" + verifier.problems.joined(separator: "\n"))
-    }
+    try check(verifier, workers: workerCount)
     var resources = rusage()
     getrusage(RUSAGE_SELF, &resources)
     #if os(Linux)
