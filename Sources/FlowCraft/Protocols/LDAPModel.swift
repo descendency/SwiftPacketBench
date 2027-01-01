@@ -30,6 +30,8 @@ struct LDAPModel: ProtocolModel {
     "RFC 4511 section 4.14.1": "session.implicit-tls",
     "RFC 4422": "bind.EXTERNAL", "RFC 4616": "bind.PLAIN", "RFC 4752": "bind.GSSAPI",
     "RFC 2831": "bind.DIGEST-MD5", "MS-SPNG": "bind.GSS-SPNEGO", "MS-ADTS 3.1.1.3.4.4": "session.sealed", "RFC 4422 3.7": "session.signed",
+    "RFC 4121, RFC 3962": "cipher.aes128 cipher.aes256", "RFC 8009": "cipher.aes128-sha256 cipher.aes256-sha384",
+    "RFC 4757": "cipher.rc4", "MS-NLMP 3.4": "cipher.ntlm bind.ntlm",
     "RFC 5802": "bind.SCRAM-SHA-1", "RFC 4532": "extended.who-am-i",
     "RFC 3062": "extended.password-modify", "RFC 3909": "extended.cancel", "RFC 2589": "extended.refresh",
     "RFC 2696": "control.paged-results", "RFC 2891": "control.server-sort", "RFC 3296": "control.manage-dsa-it",
@@ -109,8 +111,11 @@ struct LDAPModel: ProtocolModel {
     var number = 0
     /// The name of the last successful login.
     var user: String?
-    /// How many signed messages each side sent, once a login agreed to sign them.
-    var signed: [Int]?
+    /// What a login agreed on for every later message.
+    var protection: Protection?
+    /// Encrypts messages too, and not only signs them.
+    var seals = false
+    enum Protection { case kerberos(KerberosContext), ntlm(NTLMProtection) }
     init(_ out: ConversationBuilder) { self.out = out }
 
     mutating func frame(_ number: Int, _ operation: [UInt8], _ list: [Control] = []) -> Content {
@@ -124,12 +129,18 @@ struct LDAPModel: ProtocolModel {
         for item in list { out.cover("control.\(LDAPModel.controls[item.id]!)") }
       }
       let message = DER.tlv(0x30, body)
-      guard signed != nil else { return Content(message) }
-      let side = [0x61, 0x64, 0x65, 0x67, 0x69, 0x6b, 0x6d, 0x6f, 0x73, 0x78, 0x79].contains(operation[0]) ? 1 : 0
-      defer { signed![side] += 1 }
-      let count = (0..<8).map { UInt8(truncatingIfNeeded: signed![side] >> (56 - 8 * $0)) }
-      // The checksum is random, since its key is in the sealed ticket.
-      return Content(vector32([5, 4, UInt8(side), 0xff, 0, 12, 0, 0] + count + message + out.rng.bytes(12)))
+      let isAnswer = [0x61, 0x64, 0x65, 0x67, 0x69, 0x6b, 0x6d, 0x6f, 0x73, 0x78, 0x79].contains(operation[0])
+      switch protection {
+      case nil: return Content(message)
+      case .kerberos(var context)?:
+        let token = context.wrap(message, fromServer: isAnswer, seals: seals, &out.rng)
+        protection = .kerberos(context)
+        return Content(vector32(token))
+      case .ntlm(var context)?:
+        let token = context.wrap(message, fromServer: isAnswer)
+        protection = .ntlm(context)
+        return Content(vector32(token))
+      }
     }
 
     static let names = [5: "compareFalse", 6: "compareTrue", 14: "saslBindInProgress"]
@@ -159,10 +170,9 @@ struct LDAPModel: ProtocolModel {
         fields["result"] = String(code)
         if let user = user ?? self.user, !user.isEmpty { fields["user"] = user }
       }
-      out.expect(
-        ExpectedTransaction(
-          "ldap", request: detail.map { "\(operation) \($0)" } ?? operation, response: response, outcome,
-          fields: fields))
+      let transaction = ExpectedTransaction(
+        "ldap", request: detail.map { "\(operation) \($0)" } ?? operation, response: response, outcome, fields: fields)
+      if protection != nil && seals { out.expectInside(transaction) } else { out.expect(transaction) }
     }
 
     // MARK: Operations
@@ -364,9 +374,60 @@ struct LDAPModel: ProtocolModel {
     return (salt, sum)
   }()
 
-  private static func negotiate(_ out: inout ConversationBuilder) -> [(client: [UInt8], server: [UInt8]?)] {
-    let ticket = KerberosModel.request(.service("ldap", "dc1.example.test"), &out.rng)
-    return [(SPNEGO.kerberos(ticket), SPNEGO.accepted(KerberosModel.reply(&out.rng)))]
+  private static let service = KerberosModel.Name.service("ldap", "dc1.example.test")
+
+  /// A Kerberos login after which every message is signed, or encrypted too.
+  private static func kerberos(_ name: String, _ weight: UInt64, _ type: Int, seals: Bool, negotiates: Bool) -> Recipe {
+    recipe(name, weight) { session in
+      let cipher = KerberosCipher(type)
+      var context = KerberosContext(
+        cipher, service: service, flags: seals ? 0x3a : 0x2a, serverKey: type != 23, &session.out.rng)
+      let (request, reply) = (context.request, context.reply)
+      if negotiates {
+        session.bind(sasl: "GSS-SPNEGO", [(SPNEGO.kerberos(request), SPNEGO.accepted(reply))])
+      } else {
+        // The server offers signatures (2) and encryption (4), and the client picks one.
+        let offer = context.wrap([7, 0, 255, 255], fromServer: true, seals: false, &session.out.rng)
+        let choice = context.wrap([seals ? 4 : 2, 0, 255, 255], fromServer: false, seals: false, &session.out.rng)
+        session.bind(
+          sasl: "GSSAPI",
+          [(DER.tlv(0x60, SPNEGO.kerberosID + [1, 0] + request), reply), ([], offer), (choice, nil)])
+      }
+      session.out.logKey(context.keyLine)
+      session.protection = .kerberos(context)
+      session.seals = seals
+      session.out.cover("cipher.\(cipher.name)")
+      work(&session)
+    }
+  }
+
+  /// An NTLM login with protected messages. Clients without a ticket use it.
+  private static func ntlm(_ name: String, _ weight: UInt64, seals: Bool) -> Recipe {
+    recipe(name, weight) { session in
+      let login = NTLM(host: "DC1", seals: seals, &session.out.rng)
+      session.bind(
+        sasl: "GSS-SPNEGO",
+        [
+          (SPNEGO.ntlm(login.negotiate), SPNEGO.more(login.challenge)),
+          (SPNEGO.answer(login.authenticate(isEmpty: false)), SPNEGO.accepted()),
+        ])
+      session.out.logKey("NTLM_HASH \(hex(NTLM.hash))")
+      session.protection = .ntlm(NTLMProtection(login.sessionKey, seals: seals))
+      session.seals = seals
+      session.out.cover("bind.ntlm", "cipher.ntlm")
+      work(&session)
+    }
+  }
+
+  /// What a client does with a protected connection.
+  private static func work(_ session: inout Session) {
+    session.out.cover(session.seals ? "session.sealed" : "session.signed")
+    for number in 0..<min(session.out.exchanges(), 20) {
+      let entries = session.entries()
+      session.search(entries: entries, pause: number == 0 ? 0 : session.out.pause())
+    }
+    session.modify(alice, [(2, "sn", "New")])
+    session.unbind()
   }
 
   /// A login and searches for every account, group and computer of the domain.
@@ -419,44 +480,25 @@ struct LDAPModel: ProtocolModel {
         out = inner.out
       }
     },
-    recipe("sealed", 300) { session in
-      let steps = negotiate(&session.out)
-      session.bind(sasl: "GSS-SPNEGO", steps)
-      // The security layer wraps every later message. These bytes are random.
-      let size = min(session.out.downSize(), 1 << 24)
-      session.out.client(Content(vector32([5, 4, 6, 0xff, 0, 0, 0, 28] + session.out.rng.bytes(200))))
-      session.out.server(Content(vector32([5, 4, 7, 0xff, 0, 0, 0, 28] + session.out.rng.bytes(60 + size))))
-      session.out.cover("session.sealed")
-    },
+    kerberos("sealed", 200, 18, seals: true, negotiates: true),
+    kerberos("sealed.gssapi", 40, 18, seals: true, negotiates: false),
+    kerberos("sealed.aes128", 10, 17, seals: true, negotiates: true),
+    kerberos("sealed.aes128-sha256", 5, 19, seals: true, negotiates: true),
+    kerberos("sealed.aes256-sha384", 10, 20, seals: true, negotiates: false),
+    kerberos("sealed.rc4", 10, 23, seals: true, negotiates: true),
+    ntlm("sealed.ntlm", 30, seals: true),
+    kerberos("signed", 50, 18, seals: false, negotiates: false),
+    ntlm("signed.ntlm", 10, seals: false),
     recipe("login.gssapi", 60) { session in
-      let ticket = KerberosModel.request(.service("ldap", "dc1.example.test"), mutual: true, &session.out.rng)
-      let token = DER.tlv(0x60, SPNEGO.kerberosID + [1, 0] + ticket)
+      var context = KerberosContext(KerberosCipher(18), service: service, flags: 0x2a, &session.out.rng)
+      session.out.logKey(context.keyLine)
       // The last two messages agree on no security layer.
+      let offer = context.wrap([1, 0, 0, 0], fromServer: true, seals: false, &session.out.rng)
+      let choice = context.wrap([1, 0, 0, 0], fromServer: false, seals: false, &session.out.rng)
       session.bind(
         sasl: "GSSAPI",
-        [
-          (token, KerberosModel.reply(&session.out.rng)),
-          ([], KerberosModel.wrapped([1, 0, 0, 0], fromServer: true, &session.out.rng)),
-          (KerberosModel.wrapped([1, 0, 0, 0], fromServer: false, &session.out.rng), nil),
-        ])
+        [(DER.tlv(0x60, SPNEGO.kerberosID + [1, 0] + context.request), context.reply), ([], offer), (choice, nil)])
       session.search()
-      session.unbind()
-    },
-    recipe("signed", 60) { session in
-      let ticket = KerberosModel.request(.service("ldap", "dc1.example.test"), mutual: true, &session.out.rng)
-      session.bind(
-        sasl: "GSSAPI",
-        [
-          (DER.tlv(0x60, SPNEGO.kerberosID + [1, 0] + ticket), KerberosModel.reply(&session.out.rng)),
-          ([], KerberosModel.wrapped([7, 0, 255, 255], fromServer: true, &session.out.rng)),
-          // The client picks signatures without encryption.
-          (KerberosModel.wrapped([2, 0, 255, 255], fromServer: false, &session.out.rng), nil),
-        ])
-      session.signed = [0, 0]
-      session.out.cover("session.signed")
-      let entries = session.entries()
-      session.search(entries: entries)
-      session.modify(alice, [(2, "sn", "New")])
       session.unbind()
     },
     recipe("login.digest", 3) { session in

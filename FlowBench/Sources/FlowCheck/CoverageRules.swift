@@ -299,6 +299,13 @@ enum CoverageRules {
       "search.time-limit": .test { $0.has(detail: "timeLimit") }, "search.types-only": detail("search"),
       "session.disconnection-notice": detail("ldap.notice", ["disconnection-notice": "notice-of-disconnection"]),
       "session.sealed": detail("ldap.protection"), "session.signed": detail("ldap.protection"),
+      "bind.ntlm": detail("mechanism", ["ntlm": "NTLM"]),
+      "cipher": detail(
+        "ldap.cipher",
+        [
+          "aes128": "aes128-cts-hmac-sha1-96", "aes256": "aes256-cts-hmac-sha1-96", "rc4": "rc4-hmac",
+          "aes128-sha256": "aes128-cts-hmac-sha256-128", "aes256-sha384": "aes256-cts-hmac-sha384-192",
+        ]),
       "session.starttls": .record { $1.query?.hasPrefix("STARTTLS") == true && $1.status == .ok },
     ],
     "kerberos": [

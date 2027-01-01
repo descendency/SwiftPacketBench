@@ -13,7 +13,7 @@ extension DecodeCoverage {
       loose: ["type", "signed", "answer.several", "stream.reuse"], observe: dnsStream),
     "ldap": Check(
       scope: [
-        "operation", "code", "bind", "scope", "search", "filter", "modify", "control", "extended", "result", "session",
+        "operation", "code", "bind", "scope", "search", "filter", "modify", "control", "extended", "result", "session", "cipher",
       ],
       loose: ["bind"], observe: ldap),
     "kerberos": Check(
@@ -137,6 +137,9 @@ extension DecodeCoverage {
     /// Operations without a result yet.
     var open: [Int] = []
 
+    let keys = ServiceKeys(record.keyLog ?? [])
+    var login = ServiceLogin(keys)
+
     func note(_ message: LDAPMessage) {
       for control in message.controls {
         if case .other = control.content { shown.insert("control.\(control.oid) unread") }
@@ -157,11 +160,15 @@ extension DecodeCoverage {
         switch credentials {
         case .simple(let password):
           shown.insert(name.isEmpty ? "bind.anonymous" : password.isEmpty ? "bind.unauthenticated" : "bind.simple")
-        case .sasl(let name, _): mechanism = name
+        case .sasl(let name, let token):
+          mechanism = name
+          login.take(token)
         case .other: shown.insert("bind.unread")
         }
-      case .bindResult(let result, _):
+      case .bindResult(let result, let token):
         isLoggedIn = result.code == 0
+        login.take(token)
+        if isLoggedIn, login.cipher == "ntlm" { shown.insert("bind.ntlm") }
         if isLoggedIn, let mechanism { shown.insert("bind.\(mechanism)") }
       case .unbind: shown.insert("operation.unbind")
       case .search(let search):
@@ -220,13 +227,13 @@ extension DecodeCoverage {
     converse(flow, record) { bytes, fromServer in
       if isLoggedIn, mechanism != nil, bytes.first != 0x30 {
         guard let message = SASLProtectedMessage.parse(bytes) else { return .incomplete }
-        let token = GSSWrapToken(message.token)
-        if let text = token?.signedMessage, let message = LDAPMessage.parse(text) {
-          shown.insert("session.signed")
-          note(message)
-        } else if token?.isSealed == true {
-          shown.insert("session.sealed")
+        guard let (text, isSealed) = login.open(message.token, fromServer), let inner = LDAPMessage.parse(text) else {
+          shown.insert("session.unread")
+          return .took(message.bytesConsumed)
         }
+        shown.insert(isSealed ? "session.sealed" : "session.signed")
+        if let cipher = login.cipher { shown.insert("cipher.\(cipher)") }
+        note(inner)
         return .took(message.bytesConsumed)
       }
       guard let message = LDAPMessage.parse(bytes) else { return .incomplete }
@@ -454,4 +461,65 @@ extension DecodeCoverage {
     "WRITE", "LOCK", "IOCTL", "CANCEL", "ECHO", "QUERY_DIRECTORY", "CHANGE_NOTIFY", "QUERY_INFO", "SET_INFO",
     "OPLOCK_BREAK",
   ]
+}
+
+/// The keys of services and users in a key log.
+struct ServiceKeys {
+  var kerberos: [KerberosKey] = []
+  var ntlm: [Data] = []
+
+  init(_ lines: [String]) {
+    for line in lines {
+      let words = line.split(separator: " ")
+      if words.first == "KERBEROS_KEY", words.count == 3, let type = Int32(words[1]),
+        let key = KerberosKey(encryptionType: type, bytes: DecodeCoverage.bytes(hex: words[2])) {
+        kerberos.append(key)
+      }
+      if words.first == "NTLM_HASH", words.count == 2 { ntlm.append(DecodeCoverage.bytes(hex: words[1])) }
+    }
+  }
+}
+
+/// A login of GSS-API in LDAP, for opening the messages after it.
+struct ServiceLogin {
+  private let keys: ServiceKeys
+  private var kerberos: KerberosSecurityContext?
+  private var ntlm: NTLMSecurityContext?
+  private var challenge: Data?
+  init(_ keys: ServiceKeys) { self.keys = keys }
+
+  /// The cipher that protects messages.
+  var cipher: String? {
+    if ntlm != nil { return "ntlm" }
+    return kerberos.flatMap { [17: "aes128", 18: "aes256", 19: "aes128-sha256", 20: "aes256-sha384", 23: "rc4"][$0.encryptionType] }
+  }
+
+  mutating func take(_ token: Data?) {
+    guard let token, !token.isEmpty else { return }
+    let inner = SPNEGOToken.parse(token)?.token ?? token
+    if let message = NTLMMessage.parse(inner) {
+      switch message {
+      case .challenge: challenge = inner
+      case .authenticate:
+        guard let challenge else { return }
+        ntlm = NTLMSecurityContext(challenge: challenge, authenticate: inner, passwordHashes: keys.ntlm)
+      default: break
+      }
+      return
+    }
+    switch KerberosMessage.parse(token: inner)?.contents {
+    case .application(let request)?: kerberos = KerberosSecurityContext(request: request, serviceKeys: keys.kerberos)
+    case .applicationReply(let reply)?: _ = kerberos?.receive(reply)
+    default: break
+    }
+  }
+
+  mutating func open(_ token: Data, _ fromServer: Bool) -> (text: Data, isSealed: Bool)? {
+    if ntlm != nil {
+      guard let text = ntlm?.unwrap(token, fromServer: fromServer) else { return nil }
+      return (text, text != token.dropFirst(16))
+    }
+    guard let text = kerberos?.unwrap(token) else { return nil }
+    return (text, GSSWrapToken(token)?.isSealed ?? true)
+  }
 }

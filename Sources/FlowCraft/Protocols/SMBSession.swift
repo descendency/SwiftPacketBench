@@ -768,25 +768,43 @@ struct NTLM {
   /// What the server stores for the password, already bound to the user name.
   let key: [UInt8]
   private let clientChallenge: [UInt8]
-  private static let flags: UInt32 = 0xa288_8205
+  private let flags: UInt32
+  private let host: String
+  /// The key that the client chose, if it protects messages with it.
+  private let chosen: [UInt8]
 
   init(_ rng: inout FixtureRandom) {
     serverChallenge = rng.bytes(8)
     clientChallenge = rng.bytes(8)
     key = rng.bytes(16)
+    (flags, host, chosen) = (0xa288_8205, SMBSession.host, [])
   }
+
+  /// A login of alice, whose password is `secret`, to a server that wants signed or encrypted messages.
+  init(host: String, seals: Bool, _ rng: inout FixtureRandom) {
+    serverChallenge = rng.bytes(8)
+    clientChallenge = rng.bytes(8)
+    key = Array(HMAC<Insecure.MD5>.authenticationCode(for: wide("ALICEEXAMPLE"), using: SymmetricKey(data: Self.hash)))
+    chosen = rng.bytes(16)
+    (flags, self.host) = (0xe288_8215 | (seals ? 0x20 : 0), host)
+  }
+
+  /// The MD4 hash of alice's password, which the domain stores.
+  static let hash: [UInt8] = [
+    0x87, 0x8d, 0x80, 0x14, 0x60, 0x6c, 0xda, 0x29, 0x67, 0x7a, 0x44, 0xef, 0xa1, 0x35, 0x3f, 0xc7,
+  ]
 
   private static let mark = Array("NTLMSSP\0".utf8)
   private static let version: [UInt8] = [10, 0, 0x61, 0x4a, 0, 0, 0, 15]
 
   var negotiate: [UInt8] {
-    Self.mark + le(UInt32(1)) + le(Self.flags) + Array(repeating: 0, count: 16) + Self.version
+    Self.mark + le(UInt32(1)) + le(flags) + Array(repeating: 0, count: 16) + Self.version
   }
 
-  private static var info: [UInt8] {
+  private var info: [UInt8] {
     let items: [(UInt16, [UInt8])] = [
-      (2, wide("EXAMPLE")), (1, wide(SMBSession.host)), (4, wide("example.test")),
-      (3, wide("files.example.test")), (7, le(SMBSession.time)), (0, []),
+      (2, wide("EXAMPLE")), (1, wide(host)), (4, wide("example.test")),
+      (3, wide("\(host.lowercased()).example.test")), (7, le(SMBSession.time)), (0, []),
     ]
     return items.flatMap { le($0.0) + le(UInt16($0.1.count)) + $0.1 }
   }
@@ -797,8 +815,8 @@ struct NTLM {
 
   var challenge: [UInt8] {
     let name = wide("EXAMPLE")
-    let info = Self.info
-    return Self.mark + le(UInt32(2)) + Self.field(name.count, 56) + le(Self.flags) + serverChallenge
+    let info = info
+    return Self.mark + le(UInt32(2)) + Self.field(name.count, 56) + le(flags) + serverChallenge
       + Array(repeating: 0, count: 8) + Self.field(info.count, 56 + name.count) + Self.version + name + info
   }
 
@@ -806,15 +824,21 @@ struct NTLM {
     Array(HMAC<Insecure.MD5>.authenticationCode(for: data, using: SymmetricKey(data: key)))
   }
   private var temporary: [UInt8] {
-    [1, 1, 0, 0, 0, 0, 0, 0] + le(SMBSession.time) + clientChallenge + [0, 0, 0, 0] + Self.info + [0, 0, 0, 0]
+    [1, 1, 0, 0, 0, 0, 0, 0] + le(SMBSession.time) + clientChallenge + [0, 0, 0, 0] + info + [0, 0, 0, 0]
   }
   private var proof: [UInt8] { mac(key, serverChallenge + temporary) }
-  var sessionKey: [UInt8] { mac(key, proof) }
+  private var baseKey: [UInt8] { mac(key, proof) }
+  var sessionKey: [UInt8] { chosen.isEmpty ? baseKey : chosen }
+  private var sentKey: [UInt8] {
+    guard !chosen.isEmpty else { return [] }
+    var stream = RC4(baseKey)
+    return stream.apply(chosen)
+  }
 
   func authenticate(isEmpty: Bool) -> [UInt8] {
     let parts = [
       isEmpty ? [0] : Array(repeating: 0, count: 24), isEmpty ? [] : proof + temporary, wide(domain), wide(user),
-      wide("WS01"), [],
+      wide("WS01"), sentKey,
     ]
     var place = 72
     var fields = [[UInt8]]()
@@ -823,6 +847,33 @@ struct NTLM {
       place += part.count
     }
     return Self.mark + le(UInt32(3)) + fields[0] + fields[1] + fields[2] + fields[3] + fields[4] + fields[5]
-      + le(Self.flags) + Self.version + parts.flatMap { $0 }
+      + le(flags) + Self.version + parts.flatMap { $0 }
+  }
+}
+
+/// The messages that an NTLM login protects (MS-NLMP section 3.4).
+struct NTLMProtection {
+  private var streams: [RC4]
+  private let keys: [[UInt8]]
+  private var numbers: [UInt32] = [0, 0]
+  let seals: Bool
+
+  init(_ key: [UInt8], seals: Bool) {
+    self.seals = seals
+    let sides = ["client-to-server", "server-to-client"]
+    func derive(_ side: String, _ purpose: String) -> [UInt8] {
+      Array(Insecure.MD5.hash(data: key + Array("session key to \(side) \(purpose) key magic constant\0".utf8)))
+    }
+    keys = sides.map { derive($0, "signing") }
+    streams = sides.map { RC4(derive($0, "sealing")) }
+  }
+
+  mutating func wrap(_ message: [UInt8], fromServer: Bool) -> [UInt8] {
+    let side = fromServer ? 1 : 0
+    defer { numbers[side] += 1 }
+    let number = le(numbers[side])
+    let code = Array(HMAC<Insecure.MD5>.authenticationCode(for: number + message, using: SymmetricKey(data: keys[side])))
+    let content = seals ? streams[side].apply(message) : message
+    return [1, 0, 0, 0] + streams[side].apply(Array(code.prefix(8))) + number + content
   }
 }
