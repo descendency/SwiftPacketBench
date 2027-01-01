@@ -120,6 +120,7 @@ struct PostgresModel: ProtocolModel {
       }
       put(true, "K", be(UInt32(out.number(1000..<99_999))) + out.rng.bytes(4), "BackendKeyData")
       ready()
+      record("LOGIN", "OK")
     }
 
     static let salted: (salt: [UInt8], password: [UInt8]) = {
@@ -204,8 +205,12 @@ struct PostgresModel: ProtocolModel {
     // MARK: Queries
 
     mutating func note(_ sql: String, _ response: String?, _ outcome: ExpectedTransaction.Outcome) {
-      out.expect(ExpectedTransaction("pgsql", request: sql, response: response, outcome, fields: ["user": user, "database": database]))
+      record(sql, response, outcome)
       out.cover("sql.\(sql.split(separator: " ")[0])")
+    }
+    /// Notes a login, or a further use of a statement.
+    mutating func record(_ request: String, _ response: String?, _ outcome: ExpectedTransaction.Outcome = .ok) {
+      out.expect(ExpectedTransaction("pgsql", request: request, response: response, outcome, fields: ["user": user, "database": database]))
     }
     mutating func ask(_ sql: String, pause: UInt64 = 0) {
       put(false, "Q", Self.zero(sql), "Query")
@@ -284,6 +289,7 @@ struct PostgresModel: ProtocolModel {
       session.startup()
       if login { session.md5() }
       session.report("E", "FATAL", code, text)
+      session.record("LOGIN", "FATAL: \(text)", .error)
       session.out.cover("login.refused")
       session.out.conversation.ending = .closedByServer
     }
@@ -339,6 +345,7 @@ struct PostgresModel: ProtocolModel {
         session.row([be(UInt64(number)), Array("lamp".utf8)])
         session.complete("SELECT 1")
         session.ready()
+        session.record(sql, "SELECT 1")
       }
       session.put(false, "C", Array("S".utf8) + Session.zero("s1"), "Close")
       session.sync()
@@ -363,6 +370,8 @@ struct PostgresModel: ProtocolModel {
       session.complete("SELECT 1")
       session.ready()
       session.note(sql, "ParseComplete", .ok)
+      session.record(sql, "PortalSuspended")
+      session.record(sql, "SELECT 1")
       session.parse("", "SET work_mem = '64MB'")
       session.bind("", [], binary: false)
       session.describePortal()
@@ -374,6 +383,7 @@ struct PostgresModel: ProtocolModel {
       session.complete("SET")
       session.ready()
       session.note("SET work_mem = '64MB'", "ParseComplete", .ok)
+      session.record("SET work_mem = '64MB'", "SET")
     },
     typical("binary", 20) { session in
       session.parse("b", "SELECT id, amount FROM orders")
@@ -388,6 +398,7 @@ struct PostgresModel: ProtocolModel {
       session.complete("SELECT 1")
       session.ready()
       session.note("SELECT id, amount FROM orders", "ParseComplete", .ok)
+      session.record("SELECT id, amount FROM orders", "SELECT 1")
     },
     typical("pipelined", 20) { session in
       // The second statement fails, so the server skips the third.
@@ -404,6 +415,7 @@ struct PostgresModel: ProtocolModel {
       let text = session.fail("42P01")
       session.ready()
       session.note(statements[0], "ParseComplete", .ok)
+      session.record(statements[0], "INSERT 0 1")
       session.note(statements[1], text, .error)
       session.note(statements[2], nil, .unanswered)
       session.out.cover("query.pipelined", "query.skipped")
@@ -494,6 +506,7 @@ struct PostgresModel: ProtocolModel {
       session.put(false, "F", be(UInt32(1598)) + be(UInt16(1)) + be(UInt16(1)) + be(UInt16(1)) + be(UInt32(4)) + be(UInt32(9)) + be(UInt16(1)), "FunctionCall")
       session.put(true, "V", be(UInt32(8)) + be(UInt64(3)), "FunctionCallResponse")
       session.ready()
+      session.record("FUNCTION 1598", "FunctionCallResponse")
     },
     recipe("tls", 200) { session in
       session.raw(false, be(UInt32(8)) + be(UInt32(80_877_103)))
@@ -564,8 +577,7 @@ struct PostgresModel: ProtocolModel {
       session.complete("COPY 0")
       session.ready()
       session.out.cover("replication.start", "replication.data", "replication.keepalive", "replication.status")
-      session.out.expect(
-        ExpectedTransaction("pgsql", request: sql, response: "COPY 0", .ok, fields: ["user": session.user, "database": session.database]))
+      session.record(sql, "COPY 0")
       session.terminate()
     },
     typical("errors", 30) { session in
@@ -584,8 +596,9 @@ struct PostgresModel: ProtocolModel {
       }
       session.bind("s9", [], binary: false)
       session.sync()
-      _ = session.fail("26000")
+      let text = session.fail("26000")
       session.ready()
+      session.record("BIND s9", text, .error)
     },
     refused("password", "28P01", "password authentication failed for user \"app\""),
     refused("host", "28000", "no pg_hba.conf entry for host \"10.0.0.1\", user \"app\", database \"shop\", no encryption", login: false),

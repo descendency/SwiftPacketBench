@@ -98,6 +98,7 @@ struct HTTP2Model: ProtocolModel {
         try session.run(Web("GET", "/", down: 900))
         let parts = WebTraffic.websocket(&session.out)
         try session.tunnel(WebTraffic.socket, parts)
+        session.out.expect(WebTraffic.socketRecord)
         session.out.cover("websocket")
       },
       recipe("priority", 40) { session in

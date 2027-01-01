@@ -211,6 +211,9 @@ enum WebTraffic {
       (false, [0x88, 0x82] + mask + close.indices.map { close[$0] ^ mask[$0] }), (true, [0x88, 2] + close),
     ]
   }
+  /// The record of the frames above.
+  static let socketRecord = ExpectedTransaction(
+    "websocket", request: "/chat", response: "close 1000 normal closure", .ok, fields: nil)
   static let socket: Web = {
     var web = Web("CONNECT", "/chat")
     web.tunnel = "websocket"

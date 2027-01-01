@@ -177,6 +177,7 @@ struct MySQLModel: ProtocolModel {
       ok()
       out.cover("login.\(plugin)")
       flush()
+      noteCommand()
       out.cover(hasEOF ? "session.eof" : "session.no-eof")
     }
 
@@ -236,6 +237,10 @@ struct MySQLModel: ProtocolModel {
       out.expect(ExpectedTransaction("mysql", request: sql, response: response, outcome, fields: fields))
       out.cover("sql.\(sql.split(separator: " ")[0])")
     }
+    /// Notes the outcome of a login, or of a command without SQL.
+    mutating func noteCommand(_ request: String = "LOGIN", _ response: String? = "OK", _ outcome: ExpectedTransaction.Outcome = .ok) {
+      out.expect(ExpectedTransaction("mysql", request: request, response: response, outcome, fields: fields))
+    }
     mutating func ask(_ sql: String, attributes: [UInt8]? = nil, pause: UInt64 = 0) {
       command(3, (attributes ?? []) + Array(sql.utf8), "QUERY", pause: pause)
     }
@@ -264,13 +269,15 @@ struct MySQLModel: ProtocolModel {
 
     mutating func prepare(columns list: [(String, UInt8)], parameters: Int) -> UInt32 {
       statements += 1
-      command(22, Array("SELECT id, item FROM orders WHERE id > ? AND item <> ?".utf8), "STMT_PREPARE")
+      command(22, Array(Self.prepared.utf8), "STMT_PREPARE")
       put(true, [0] + le(statements) + le(UInt16(list.count)) + le(UInt16(parameters)) + [0, 0, 0])
       if parameters > 0 { columns(Array(repeating: ("?", 253), count: parameters)) }
       if !list.isEmpty { columns(list) }
       flush()
+      noteCommand(Self.prepared)
       return statements
     }
+    static let prepared = "SELECT id, item FROM orders WHERE id > ? AND item <> ?"
     static func execute(_ statement: UInt32, cursor: Bool = false) -> [UInt8] {
       le(statement) + [cursor ? 1 : 0] + le(UInt32(1)) + [0, 1, 8, 0, 253, 0] + le(UInt64(100)) + text("lamp")
     }
@@ -329,6 +336,7 @@ struct MySQLModel: ProtocolModel {
       let nonce = session.greet("caching_sha2_password")
       session.answer("caching_sha2_password", nonce)
       session.fail(code, state, text)
+      session.noteCommand("LOGIN", "ERR(\(code)): \(text)", .error)
       session.out.cover("login.refused")
       session.out.conversation.ending = .closedByServer
     }
@@ -336,6 +344,7 @@ struct MySQLModel: ProtocolModel {
   private static func turnedAway(_ name: String, _ code: Int, _ text: String) -> Recipe {
     recipe("refused.\(name)", 2) { session in
       session.fail(code, nil, text)
+      session.out.expect(ExpectedTransaction("mysql", request: "LOGIN", response: "ERR(\(code)): \(text)", .error))
       session.out.cover("login.refused")
       session.out.conversation.ending = .closedByServer
     }
@@ -364,10 +373,13 @@ struct MySQLModel: ProtocolModel {
         session.columns(columns)
         session.binary(3)
         session.end()
+        session.flush()
+        session.noteCommand(Session.prepared, "RESULTSET")
       }
       session.command(24, le(statement) + le(UInt16(1)) + session.out.rng.bytes(500), "STMT_SEND_LONG_DATA")
       session.command(26, le(statement), "STMT_RESET")
       session.ok()
+      session.noteCommand("STMT_RESET \(statement)")
       session.command(25, le(statement), "STMT_CLOSE")
     },
     recipe("cursor", 10) { session in
@@ -379,10 +391,12 @@ struct MySQLModel: ProtocolModel {
       session.put(true, [2])
       session.columns(columns, closed: false)
       session.end(0x40)
+      session.noteCommand(Session.prepared, "RESULTSET")
       for last in [false, true] {
         session.command(28, le(statement) + le(UInt32(2)), "STMT_FETCH")
         session.binary(2)
         session.end(last ? 0x80 : 0x40)
+        session.noteCommand("STMT_FETCH \(statement)", "RESULTSET")
       }
       session.out.cover("reply.cursor")
       session.command(25, le(statement), "STMT_CLOSE")
@@ -396,6 +410,7 @@ struct MySQLModel: ProtocolModel {
       session.command(4, Session.zero("orders"), "FIELD_LIST")
       session.columns(orders, closed: false)
       session.end()
+      session.noteCommand("FIELD_LIST orders", "RESULTSET")
       browse(&session)
       session.quit()
     },
@@ -461,19 +476,28 @@ struct MySQLModel: ProtocolModel {
       session.login()
       session.command(14, [], "PING")
       session.ok()
+      session.noteCommand("PING")
       session.command(2, Array("stock".utf8), "INIT_DB")
       session.ok()
+      session.database = "stock"
+      session.noteCommand("INIT_DB stock")
       session.command(9, [], "STATISTICS")
-      session.put(true, Array("Uptime: 8042  Threads: 2  Questions: 911  Slow queries: 0".utf8))
+      let statistics = "Uptime: 8042  Threads: 2  Questions: 911  Slow queries: 0"
+      session.put(true, Array(statistics.utf8))
+      session.noteCommand("STATISTICS", statistics)
       session.command(12, le(UInt32(77)), "PROCESS_KILL")
       session.ok()
+      session.noteCommand("PROCESS_KILL 77")
       session.command(13, [], "DEBUG")
       session.end()
+      session.noteCommand("DEBUG")
       session.command(27, le(UInt16(0)), "SET_OPTION")
       session.end()
+      session.noteCommand("SET_OPTION 0")
       session.run("SET autocommit = 1", state: [0] + Session.number(14) + Session.text("autocommit") + Session.text("ON"))
       session.command(31, [], "RESET_CONNECTION")
       session.ok()
+      session.noteCommand("RESET_CONNECTION")
       session.quit()
     },
     typical("change-user", 5) { session in
@@ -483,6 +507,7 @@ struct MySQLModel: ProtocolModel {
       session.put(true, [254] + Session.zero("mysql_native_password") + nonce + [0])
       session.put(false, Session.native(nonce))
       session.ok()
+      session.noteCommand("CHANGE_USER app")
       session.out.cover("login.switch")
     },
     recipe("login.switch", 20) { session in
@@ -492,6 +517,7 @@ struct MySQLModel: ProtocolModel {
       session.put(true, [254] + Session.zero("mysql_native_password") + nonce + [0])
       session.put(false, Session.native(nonce))
       session.ok()
+      session.noteCommand()
       session.out.cover("login.switch", "login.mysql_native_password")
       session.select("SELECT 1", [("1", 8)], [["1"]])
       session.quit()
@@ -508,6 +534,7 @@ struct MySQLModel: ProtocolModel {
       session.put(true, [1] + Array("-----BEGIN PUBLIC KEY-----\n\(text)\n-----END PUBLIC KEY-----\n".utf8))
       session.put(false, [UInt8(session.out.number(1..<128))] + session.out.rng.bytes(255))
       session.ok()
+      session.noteCommand()
       session.out.cover("login.caching_sha2_password-rsa")
       session.select("SELECT 1", [("1", 8)], [["1"]])
       session.quit()
@@ -516,6 +543,7 @@ struct MySQLModel: ProtocolModel {
       _ = session.greet("mysql_clear_password")
       session.answer("mysql_clear_password", [])
       session.ok()
+      session.noteCommand()
       session.out.cover("login.mysql_clear_password")
       session.quit()
     },
@@ -531,6 +559,7 @@ struct MySQLModel: ProtocolModel {
         inner.put(true, [1, 4])
         inner.put(false, Session.password + [0])
         inner.ok()
+        inner.noteCommand()
         browse(&inner)
         inner.quit()
         inner.flush()
@@ -552,6 +581,7 @@ struct MySQLModel: ProtocolModel {
       session.run("SET @master_binlog_checksum = 'NONE'")
       session.command(21, le(UInt32(2)) + [0, 0, 0] + le(UInt16(3306)) + le(UInt32(0)) + le(UInt32(0)), "REGISTER_SLAVE")
       session.ok()
+      session.noteCommand("REGISTER_SLAVE 2")
       session.command(18, le(UInt32(4)) + le(UInt16(0)) + le(UInt32(2)) + Array("binlog.000007".utf8), "BINLOG_DUMP")
       func event(_ type: UInt8, _ name: String, _ body: [UInt8], at position: Int, pause: UInt64 = 0) {
         let time: UInt32 = type == 4 || type == 27 ? 0 : 1_700_000_000
@@ -559,6 +589,7 @@ struct MySQLModel: ProtocolModel {
         session.flush(pause: pause)
         session.out.cover("binlog.\(name)")
       }
+      session.noteCommand("BINLOG_DUMP binlog.000007", "BINLOG")
       event(4, "rotate", le(UInt64(4)) + Array("binlog.000007".utf8), at: 0)
       let begin = le(UInt32(5)) + le(UInt32(0)) + [4, 0, 0, 0, 0] + Session.zero("shop") + Array("BEGIN".utf8)
       event(2, "query", begin, at: 200, pause: 300_000)

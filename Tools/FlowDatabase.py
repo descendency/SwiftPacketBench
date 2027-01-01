@@ -317,8 +317,12 @@ class MySQL:
         reader = Reader(body)
         if body[0] == 255:
             reader.take(1)
-            self.seen |= {f"error.{little(reader, 2)}", "reply.error", "login.refused"}
-            need(not reader.rest().startswith(b"#"), "a state before the greeting")
+            code = little(reader, 2)
+            self.seen |= {f"error.{code}", "reply.error", "login.refused"}
+            text = reader.rest()
+            need(not text.startswith(b"#"), "a state before the greeting")
+            self.query = "LOGIN"
+            self.report(f"ERR({code}): {text.decode()}", "error")
             self.state = "over"
             return
         need(little(reader, 1) == 10, "another protocol")
@@ -362,6 +366,7 @@ class MySQL:
         reader.end("a login")
         self.plugin = self.plugin_answer
         self.proof = proof
+        self.query = "LOGIN"
         self.state = "login"
 
     def prove(self):
@@ -405,7 +410,7 @@ class MySQL:
             self.waits = "switch"
             self.seen.add("login.switch")
         elif body[0] == 255:
-            self.error(body)
+            self.report(self.error(body), "error")
             self.seen.add("login.refused")
             self.state = "over"
         else:
@@ -416,6 +421,7 @@ class MySQL:
             self.okay(body)
             self.seen.add("session.no-eof" if self.capabilities & CAP["no-eof"] else "session.eof")
             self.compressed = bool(self.capabilities & CAP["compress"])
+            self.report("OK", "ok")
             self.state = "ready"
 
     waits, full, outer = None, False, 0
@@ -463,8 +469,9 @@ class MySQL:
         return f"ERR({code}): {body[9:].decode()}"
 
     def report(self, response, outcome):
-        item = {"kind": "mysql", "request": self.query, "outcome": outcome, "fields": dict(self.fields),
-                "inside": self.secure}
+        item = {"kind": "mysql", "request": self.query, "outcome": outcome, "inside": self.secure}
+        if self.fields:
+            item["fields"] = dict(self.fields)
         if response is not None:
             item["response"] = response
         self.items.append(item)
@@ -482,6 +489,8 @@ class MySQL:
     def on_ready(self, side, body):
         if side:
             need(self.command == "BINLOG_DUMP", "an answer to nothing")
+            if self.query:
+                self.report("BINLOG", "ok")
             self.event(body)
             return
         name = self.command = COMMANDS[body[0]]
@@ -502,6 +511,8 @@ class MySQL:
         elif name in ("STMT_EXECUTE", "STMT_FETCH", "STMT_CLOSE", "STMT_RESET", "STMT_SEND_LONG_DATA"):
             number = little(reader, 4)
             need(number in self.statements, "an unknown statement")
+            if name not in ("STMT_CLOSE", "STMT_SEND_LONG_DATA"):
+                self.query = self.statements[number] if name == "STMT_EXECUTE" else f"{name} {number}"
             if name == "STMT_EXECUTE":
                 self.binary = True
                 flags = little(reader, 1)
@@ -513,15 +524,28 @@ class MySQL:
                 need(self.cursor, "a fetch without a cursor")
                 self.fetch = little(reader, 4)
                 self.state, self.binary, self.count = "rows", True, 0
+                self.result = "RESULTSET"
             if name in ("STMT_CLOSE", "STMT_SEND_LONG_DATA"):
                 self.state = "ready"
-        elif name == "BINLOG_DUMP" or name == "QUIT":
-            self.state = "ready" if name == "BINLOG_DUMP" else "over"
+        elif name == "BINLOG_DUMP":
+            self.query = f"{name} {body[11:].decode()}"
+            self.state = "ready"
+        elif name == "QUIT":
+            self.state = "over"
         elif name == "CHANGE_USER":
             need(zero(reader) == "app" and reader.vector(1) == b"" and zero(reader) == "shop", "another user")
             self.state = "login"
+            self.query = "CHANGE_USER app"
         elif name == "FIELD_LIST":
             self.state, self.left, self.after = "columns", None, "ready"
+            self.query, self.result = "FIELD_LIST " + zero(reader), "RESULTSET"
+        elif name == "STMT_PREPARE":
+            self.query = reader.rest().decode()
+        elif name in ("INIT_DB", "PROCESS_KILL", "SET_OPTION", "REGISTER_SLAVE"):
+            text = body[1:]
+            self.query = f"{name} {text.decode() if name == 'INIT_DB' else int.from_bytes(text[:4], 'little')}"
+        else:
+            self.query = name
 
     command, cursor = None, False
 
@@ -547,6 +571,7 @@ class MySQL:
             self.state = "ready"
         elif self.command == "STATISTICS":
             need(body.startswith(b"Uptime: "), "no statistics")
+            self.report(body.decode(), "ok")
             self.state = "ready"
         elif first == 251:
             need(self.capabilities & CAP["local"], "a file that nobody allows")
@@ -555,14 +580,18 @@ class MySQL:
         elif self.command == "STMT_PREPARE":
             reader = Reader(body[1:])
             number, columns, parameters = little(reader, 4), little(reader, 2), little(reader, 2)
-            self.statements[number] = True
+            self.statements[number] = self.query
+            self.result = "OK"
             self.parts = [count for count in (parameters, columns) if count]
             self.next_part()
         elif first == 0:
             self.result = self.result or "OK"
+            if self.command == "INIT_DB":
+                self.fields["database"] = self.query.split()[1]
             self.finish(self.okay(body) & 8)
         elif first == 254:
             need(self.command in ("DEBUG", "SET_OPTION") and len(body) in (5, 7), "an end of nothing")
+            self.report("OK", "ok")
             self.state = "ready"
         else:
             need(len(body) == 1, "a bad column count")
@@ -576,7 +605,7 @@ class MySQL:
         if self.parts:
             self.state, self.left, self.after = "columns", self.parts.pop(0), "part"
         else:
-            self.state = "ready"
+            self.finish()
 
     def on_columns(self, side, body):
         ends = not self.capabilities & CAP["no-eof"]
@@ -585,7 +614,7 @@ class MySQL:
             status = int.from_bytes(body[3:5], "little")
             if status & 0x40:
                 need(self.cursor, "a cursor that nobody asked for")
-                self.state = "ready"
+                self.finish()
                 return
             self.closed()
             return
@@ -599,6 +628,8 @@ class MySQL:
     def closed(self):
         if self.after == "part":
             self.next_part()
+        elif self.after == "ready":
+            self.finish()
         else:
             self.state = self.after
 
@@ -680,14 +711,14 @@ class Postgres:
         self.login = []
         self.open = False
         self.block = "I"
-        self.statements = set()
+        self.statements, self.portals = {}, {}
         self.failed = False
         self.columns = None
         self.over = False
         self.copying = None
         self.simple = None
 
-    inside = False
+    inside = trying = welcomed = False
 
     def run(self, turns):
         for index, (side, _, data) in enumerate(turns):
@@ -757,6 +788,7 @@ class Postgres:
         else:
             need(code >> 16 == 3, "another version")
             self.minor = code & 0xFFFF
+            self.trying = True
             values = {}
             while reader.data[reader.place]:
                 name = zero(reader)
@@ -792,7 +824,8 @@ class Postgres:
                 self.seen.add("login.password")
             elif self.login[0] == 10:
                 self.check_scram()
-            self.open = True
+            self.open, self.trying = True, False
+            self.report("LOGIN", "OK", "ok")
         elif kind in (3, 5, 10):
             need(not self.login, "two logins")
             self.login = [kind, rest]
@@ -838,12 +871,13 @@ class Postgres:
             reader.take(4 * reader.number(2))
             if any(kind == "P" for kind, _ in self.waiting):
                 self.seen.add("query.pipelined")
-            self.statements.add(name)
+            self.statements[name] = text
             self.seen.add("sql." + text.split()[0])
             self.waiting.append(("P", text))
         elif mark == "B":
-            zero(reader)
+            portal = zero(reader)
             name = zero(reader)
+            self.portals[portal] = self.statements.get(name)
             formats = bytes(reader.take(2 * reader.number(2)))
             for _ in range(reader.number(2)):
                 reader.vector(4)
@@ -856,9 +890,9 @@ class Postgres:
             zero(reader)
             self.waiting.append((mark, ""))
         elif mark == "E":
-            zero(reader)
+            portal = zero(reader)
             self.limit = reader.number(4)
-            self.waiting.append(("E", ""))
+            self.waiting.append(("E", self.portals.get(portal)))
         elif mark == "S":
             self.waiting.append(("S", ""))
         elif mark == "X":
@@ -871,8 +905,8 @@ class Postgres:
                 self.seen.add("replication.status")
             reader.take(0)
         elif mark == "F":
+            self.waiting.append(("F", f"FUNCTION {reader.number(4)}"))
             reader.rest()
-            self.waiting.append(("F", ""))
         reader.end("a message")
 
     def expect(self, *kinds):
@@ -941,10 +975,10 @@ class Postgres:
                 if tag == "ROLLBACK":
                     self.block = "T" if " TO " in text else "I"
             else:
-                self.expect("E")
+                self.report(self.expect("E"), tag, "ok")
         elif mark == "s":
             need(self.limit > 0, "a portal without a limit")
-            self.expect("E")
+            self.report(self.expect("E"), "PortalSuspended", "ok")
         elif mark == "1":
             self.report(self.expect("P"), "ParseComplete", "ok")
         elif mark == "2":
@@ -957,7 +991,8 @@ class Postgres:
             self.expect("D")
         elif mark == "V":
             reader.vector(4)
-            self.expect("F")
+            self.report(self.expect("F"), "FunctionCallResponse", "ok")
+            self.waiting.insert(0, ("S", ""))
         elif mark in "GHW":
             reader.take(1)
             reader.take(2 * reader.number(2))
@@ -983,11 +1018,14 @@ class Postgres:
             self.over = True
             if not self.open:
                 self.seen.add("login.refused")
+                need(self.trying, "a refusal before the login")
+                self.report("LOGIN", text, "error")
             return
         self.copying = None
         kind, request = self.waiting[0]
         if kind == "B":
-            need(request not in self.statements or values["C"] != "26000", "a statement that exists")
+            need(request not in self.statements and values["C"] == "26000", "a statement that exists")
+            self.report(f"BIND {request}", text, "error")
         if kind in "QP":
             self.waiting.pop(0)
             self.report(request, text, "error")
@@ -1009,7 +1047,8 @@ class Postgres:
         self.seen.add({"I": "state.idle", "T": "state.transaction", "E": "state.failed"}[state])
         self.columns = None
         if not self.waiting:
-            need(not self.items and not self.done, "a needless message")
+            need(not self.welcomed and not self.done, "a needless message")
+            self.welcomed = True
             return
         kind, _ = self.waiting[0]
         if kind == "F":

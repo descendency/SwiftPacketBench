@@ -715,6 +715,7 @@ struct HTTPModel: ProtocolModel {
       // Close with status 1000, which is not valid text.
       out.client(Content([0x88, 0x82, 1, 2, 3, 4, 3 ^ 1, 0xe8 ^ 2]))
       out.server(Content([0x88, 2, 3, 0xe8]))
+      out.expect(WebTraffic.socketRecord)
       out.cover("websocket")
     },
   ]

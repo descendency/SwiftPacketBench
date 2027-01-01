@@ -155,6 +155,7 @@ struct QUICModel: ProtocolModel {
       try session.run(Web("GET", "/", down: 900))
       let parts = WebTraffic.websocket(&session.out)
       try session.tunnel(WebTraffic.socket, parts)
+      session.out.expectInside(WebTraffic.socketRecord)
       session.out.cover("websocket")
     },
     recipe("connect-udp", 20, {

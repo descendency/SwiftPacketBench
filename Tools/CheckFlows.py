@@ -329,6 +329,7 @@ def check_http(flow, client, server, marks):
                        if name in headers}})
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
+            transactions.append(FlowWeb.socket_record(target))
             seen.add("websocket")
         if switched:
             place = len(server)
@@ -646,7 +647,7 @@ def check_flow(flow, proven):
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
-    elif kinds == {"http"}:
+    elif "http" in kinds:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
     elif kinds == {"dns"}:

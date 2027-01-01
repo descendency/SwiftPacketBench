@@ -18,6 +18,7 @@ final class Verifier: @unchecked Sendable {
   private struct Match {
     let expected: ExpectedFlow
     let uid: String
+    let details: ProtocolDetails
   }
 
   private let lock = NSLock()
@@ -173,7 +174,7 @@ final class Verifier: @unchecked Sendable {
     } else {
       report("\(expected.name): wrong \(faults.joined(separator: ", ")). Expected \(expected) found \(found)")
     }
-    settling.append(Match(expected: expected, uid: found.uid))
+    settling.append(Match(expected: expected, uid: found.uid, details: found.details ?? ProtocolDetails()))
   }
 
   private func settle(final: Bool) {
@@ -193,7 +194,7 @@ final class Verifier: @unchecked Sendable {
         partialFlows += 1
         return true
       }
-      coverage?.note(match.expected, found)
+      coverage?.note(match.expected, found, match.details)
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {

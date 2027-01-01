@@ -33,22 +33,23 @@ struct RecordCoverage {
     }
   }
 
-  private struct Count { var flows = 0, shown = 0, extra = 0 }
+  private struct Count { var flows = 0, shown = 0, extra = 0, hidden = [String]() }
   private var counts = [String: [String: Count]]()
   private var flows = [String: Int]()
 
-  mutating func note(_ flow: ExpectedFlow, _ records: [SwiftFlowCore.Transaction]) {
+  mutating func note(_ flow: ExpectedFlow, _ records: [SwiftFlowCore.Transaction], _ connection: ProtocolDetails) {
     // Attacks use protocols in their own way, and edits change what a record can say.
     guard let name = flow.protocol, !flow.behaviours.isEmpty, !flow.edited, flow.incident == nil else { return }
     flows[name, default: 0] += 1
-    let view = RecordView(records)
+    let view = RecordView(records, connection)
     let own = Set(flow.behaviours)
     var counts = self.counts[name] ?? [:]
     for behaviour in own.union(counts.keys) {
-      let isShown = CoverageRules.rule(for: behaviour, of: name)?.shows(behaviour, view) ?? false
+      let (rule, value) = CoverageRules.rule(for: behaviour, of: name)
+      let isShown = rule.shows(value, view)
       if own.contains(behaviour) {
         counts[behaviour, default: Count()].flows += 1
-        if isShown { counts[behaviour]!.shown += 1 }
+        if isShown { counts[behaviour]!.shown += 1 } else if counts[behaviour]!.hidden.count < 3 { counts[behaviour]!.hidden.append("\(flow.id)") }
       } else if isShown {
         counts[behaviour]!.extra += 1
       }
@@ -62,8 +63,7 @@ struct RecordCoverage {
       var row = Row()
       row.flows = flows[name]!
       for (behaviour, count) in behaviours.sorted(by: { $0.key < $1.key }) where count.flows > 0 {
-        let rule = CoverageRules.rule(for: behaviour, of: name)
-        if case .left(let reason)? = rule {
+        if case .left(let reason) = CoverageRules.rule(for: behaviour, of: name).rule {
           row.left[reason.rawValue, default: 0] += 1
           continue
         }
@@ -74,7 +74,7 @@ struct RecordCoverage {
         } else if count.shown == 0 {
           row.missing.append(behaviour)
         } else {
-          row.differences.append("\(behaviour) in \(count.shown) of \(count.flows) flows, and in \(count.extra) others")
+          row.differences.append("\(behaviour) in \(count.shown) of \(count.flows) flows, and in \(count.extra) others \(count.hidden.joined(separator: " "))")
         }
       }
       rows[name] = row
@@ -86,6 +86,8 @@ struct RecordCoverage {
 /// The words of all records of one flow.
 struct RecordView {
   let records: [SwiftFlowCore.Transaction]
+  /// What the record of the flow adds, by name without the protocol.
+  private let connection: [String: [String]]
   private let cache = Cache()
 
   private final class Cache {
@@ -94,17 +96,25 @@ struct RecordView {
   enum Place: Hashable {
     case request, response, certificate
     case field(TransactionField)
+    case detail(String)
   }
 
-  init(_ records: [SwiftFlowCore.Transaction]) { self.records = records }
+  init(_ records: [SwiftFlowCore.Transaction], _ details: ProtocolDetails) {
+    self.records = records
+    var connection = details.values
+    for (name, list) in connection { connection[String(name.drop { $0 != "." }.dropFirst()), default: []] += list }
+    self.connection = connection
+  }
 
   func texts(_ place: Place) -> [String] {
-    records.compactMap { record in
+    if case .detail(let name) = place { return records.flatMap { $0.details[name] } + (connection[name] ?? []) }
+    return records.compactMap { record in
       switch place {
       case .request: record.query
       case .response: record.response
       case .field(let field): record.bufferText(field)
       case .certificate: record.certificates.first.map { "\($0.keyAlgorithm) \($0.signatureAlgorithm)" }
+      case .detail: nil
       }
     }
   }
@@ -120,6 +130,7 @@ struct RecordView {
     return words
   }
   func has(_ field: TransactionField) -> Bool { records.contains { $0.buffers[field] != nil } }
+  func has(detail name: String) -> Bool { connection[name] != nil || records.contains { !$0.details[name].isEmpty } }
 }
 
 /// How a behaviour shows in a record.
@@ -136,15 +147,21 @@ enum CoverageRule {
   case word([RecordView.Place], [String: String] = [:])
   /// Anything that a closure finds.
   case test(@Sendable (RecordView) -> Bool)
+  /// The same for the value.
+  case valueTest(@Sendable (String, RecordView) -> Bool)
+  /// A record that a closure accepts for the value.
+  case record(@Sendable (String, SwiftFlowCore.Transaction) -> Bool)
   case left(Reason)
 
-  func shows(_ behaviour: String, _ view: RecordView) -> Bool {
+  func shows(_ value: String, _ view: RecordView) -> Bool {
     switch self {
     case .word(let places, let names):
-      let value = behaviour.drop { $0 != "." }.dropFirst()
-      let word = names[String(value)].map { $0[...] } ?? value
-      return places.contains { view.words($0).contains(word) }
+      let word = (names[value] ?? value)[...]
+      // A behaviour without a value shows in any value of the detail.
+      return places.contains { word.isEmpty ? !view.words($0).isEmpty : view.words($0).contains(word) }
     case .test(let find): return find(view)
+    case .valueTest(let find): return find(value, view)
+    case .record(let accepts): return view.records.contains { accepts(value, $0) }
     case .left: return false
     }
   }

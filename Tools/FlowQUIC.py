@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 
 from FlowSecrets import Bad, Reader, expand, mac, need
-from FlowWeb import check_fields, web_facts
+from FlowWeb import check_fields, socket_record, web_facts
 
 VERSIONS = {1: "QUIC v1", 0x6B3343CF: "QUIC v2"}
 SALTS = {
@@ -1167,6 +1167,8 @@ class QUIC:
             item["outcome"] = ("error" if stopped or answer and answer[":status"] >= "400" else
                                "ok" if answer else "unanswered")
             items.append(item)
+            if request.get(":protocol") == "websocket":
+                items.append({"inside": True, **socket_record(request[":path"])})
         return items
 
 
