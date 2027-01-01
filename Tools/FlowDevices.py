@@ -882,6 +882,12 @@ FAMILIES = {
     (2, 1): "ipv6-unicast", (2, 4): "ipv6-labeled", (2, 128): "ipv6-vpn", (25, 70): "l2vpn-evpn",
     (1, 133): "ipv4-flowspec", (1, 132): "route-target", (16388, 71): "link-state",
 }
+# The expected records use the words of the IANA registries.
+FAMILY_TITLES = {
+    "ipv4-labeled": "ipv4-labeled-unicast", "ipv6-labeled": "ipv6-labeled-unicast",
+    "ipv4-flowspec": "ipv4-flow-specification", "route-target": "ipv4-route-target",
+    "link-state": "bgp-ls-link-state",
+}
 COMMUNITIES = {
     0xFFFFFF01: "NO_EXPORT", 0xFFFFFF02: "NO_ADVERTISE", 0xFFFF029A: "BLACKHOLE", 0xFFFF0000: "GRACEFUL_SHUTDOWN",
 }
@@ -1060,7 +1066,7 @@ class Routes:
         if not data[4:] or (list(values) == [15] and not values[15][1]):
             self.seen.add("restart.end-of-rib")
             name = FAMILIES[values[15][0]] if values else "ipv4-unicast"
-            self.found.append(item("bgp", "End-of-RIB " + name, None, "ok"))
+            self.found.append(item("bgp", "End-of-RIB " + FAMILY_TITLES.get(name, name), None, "ok"))
             return
         if 5 in values:
             inside = self.opens[0]["as"] == self.opens[1]["as"] or "path.AS_CONFED_SEQUENCE" in self.seen
@@ -1182,7 +1188,7 @@ class Routes:
                         self.seen.add("refresh.filter")
                     if mark:
                         self.seen.add({1: "refresh.begin", 2: "refresh.end"}[mark])
-                    text = "ROUTE-REFRESH " + FAMILIES[family] + ("", " begin", " end")[mark]
+                    text = "ROUTE-REFRESH " + FAMILY_TITLES.get(FAMILIES[family], FAMILIES[family]) + ("", " begin", " end")[mark]
                     self.found.append(item("bgp", text, None, "ok"))
             before = (side, data, result)
         first = self.opens[0]

@@ -40,7 +40,6 @@ struct Report: Encodable {
   let states, transactions: [String: Int]
   let edited: [String: String]
   /// Known shortcomings of SwiftFlow, with the number of transactions.
-  let gaps: [String: Int]
   let seconds: Double
   let peakMemoryMiB: Int
 }
@@ -95,6 +94,12 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(SMB2ConnectionAnalyzer.self)
   registry.register(LDAPConnectionAnalyzer.self)
   registry.register(KerberosConnectionAnalyzer.self)
+  registry.register(SIPConnectionAnalyzer.self)
+  registry.register(SyslogConnectionAnalyzer.self)
+  registry.register(ModbusConnectionAnalyzer.self)
+  registry.register(BGPConnectionAnalyzer.self)
+  // The secret of every generated connection.
+  registry.registerTACACS(secret: Data("bench-secret".utf8))
   let engine = FlowEngine(analyzers: registry, configuration: .init(packetEvents: false))
   var reports = [Report]()
   for workerCount in workers {
@@ -140,7 +145,7 @@ func run(_ arguments: [String]) async throws -> [Report] {
         workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
         partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
-        edited: verifier.edited, gaps: verifier.gaps,
+        edited: verifier.edited,
         seconds: seconds, peakMemoryMiB: peak))
   }
   return reports

@@ -36,8 +36,6 @@ final class Verifier: @unchecked Sendable {
   private(set) var partialFlows = 0
   private(set) var states = [String: Int]()
   private(set) var outcomes = [String: Int]()
-  /// Known shortcomings of SwiftFlow, which do not fail the check.
-  private(set) var gaps = [String: Int]()
   private(set) var problems = [String]()
   private(set) var problemCount = 0
 
@@ -184,10 +182,6 @@ final class Verifier: @unchecked Sendable {
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
-          if let gap = Self.unseen(item, match.expected) {
-            gaps[gap, default: 0] += 1
-            continue
-          }
           let list = left.map { "\($0.type) \($0.query ?? "") -> \($0.response ?? "") \($0.status.rawValue)" }
           report("\(match.expected.name) flow \(match.expected.id): no transaction \(item) in \(list)")
           return true
@@ -196,7 +190,7 @@ final class Verifier: @unchecked Sendable {
         for (name, value) in (item.fields ?? [:]).sorted(by: { $0.key < $1.key })
         where name != "preliminary" {
           let seen = Self.field(name, of: twin)
-          if seen != value, seen == nil || Self.numbers[value] != seen {
+          if seen != value {
             report(
               "\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is "
                 + "\(seen ?? "missing"), expected \(value)")
@@ -265,32 +259,11 @@ final class Verifier: @unchecked Sendable {
     }
   }
 
-  /// What SwiftFlow writes for names that SwiftPacket does not know.
-  private static let numbers = [
-    "TLS_PSK_WITH_AES_128_GCM_SHA256": "0x00A8", "TLS_RSA_WITH_3DES_EDE_CBC_SHA": "0x000A",
-    "TLS_RSA_WITH_RC4_128_SHA": "0x0005", "inappropriate_fallback": "alert-86",
-    "unknown_psk_identity": "alert-115",
-  ]
-
-  /// Transactions that SwiftFlow is known to leave out.
-  private static func unseen(_ wanted: ExpectedTransaction, _ flow: ExpectedFlow) -> String? {
-    if wanted.kind == "mysql", flow.behaviours.contains("session.compressed") {
-      return "mysql: nothing is reported from a compressed session"
-    }
-    if ["tacacs", "ntp", "syslog", "sip", "dhcp", "bgp", "modbus", "coap"].contains(wanted.kind) {
-      return "\(wanted.kind): SwiftFlow has no analyzer"
-    }
-    return nil
-  }
-
   private static func agree(_ wanted: ExpectedTransaction, _ found: SwiftFlowCore.Transaction) -> Bool {
     guard found.type == wanted.kind, found.status.rawValue == wanted.outcome.rawValue else { return false }
     func same(_ text: String?, _ other: String?, _ split: Character, _ number: (String) -> String?) -> Bool {
       guard let text else { return true }
       if text == other { return true }
-      if wanted.kind == "tls" {
-        return text.components(separatedBy: ", ").map { numbers[$0] ?? $0 }.joined(separator: ", ") == other
-      }
       guard wanted.kind == "dns" else { return false }
       let name = text.prefix { $0 != split }
       return number(String(name)).map { $0 + text.dropFirst(name.count) } == other
