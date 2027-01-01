@@ -36,6 +36,14 @@ struct Web {
     return list + fields
   }
 
+  /// What an analyzer should report for this request.
+  func expected(_ kind: String, _ status: Int?, _ outcome: ExpectedTransaction.Outcome?) -> ExpectedTransaction {
+    ExpectedTransaction(
+      kind, request: method == "CONNECT" && tunnel == nil ? "CONNECT" : "\(method) \(path)",
+      response: status.map(String.init), outcome ?? ((status ?? 0) >= 400 ? .error : .ok),
+      fields: ["host": host, "user_agent": Self.agent])
+  }
+
   var response: [HeaderField] {
     var list = [HeaderField(":status", String(status)), HeaderField("server", "bench")]
     if let download { list += [HeaderField("content-type", "text/html; charset=utf-8"), HeaderField("content-length", String(download))] }
@@ -203,6 +211,9 @@ enum WebTraffic {
       (false, [0x88, 0x82] + mask + close.indices.map { close[$0] ^ mask[$0] }), (true, [0x88, 2] + close),
     ]
   }
+  /// The record of the frames above.
+  static let socketRecord = ExpectedTransaction(
+    "websocket", request: "/chat", response: "close 1000 normal closure", .ok, fields: nil)
   static let socket: Web = {
     var web = Web("CONNECT", "/chat")
     web.tunnel = "websocket"

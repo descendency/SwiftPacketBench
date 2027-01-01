@@ -18,6 +18,7 @@ final class Verifier: @unchecked Sendable {
   private struct Match {
     let expected: ExpectedFlow
     let uid: String
+    let details: ProtocolDetails
   }
 
   private let lock = NSLock()
@@ -38,6 +39,24 @@ final class Verifier: @unchecked Sendable {
   private(set) var outcomes = [String: Int]()
   private(set) var problems = [String]()
   private(set) var problemCount = 0
+  /// Nil unless asked for.
+  private(set) var coverage: RecordCoverage?
+
+  private let hasSecrets: Bool
+
+  /// How far times may be off, in microseconds. A real link delays packets.
+  private let tolerance: Double
+
+  init(measuresCoverage: Bool = false, hasSecrets: Bool = false, tolerance: Double = 1.5) {
+    self.tolerance = tolerance
+    coverage = measuresCoverage ? RecordCoverage() : nil
+    self.hasSecrets = hasSecrets
+  }
+
+  /// What SwiftFlow should report for a flow.
+  private func wanted(_ flow: ExpectedFlow) -> [ExpectedTransaction] {
+    hasSecrets ? flow.decrypted ?? flow.transactions : flow.transactions
+  }
 
   private func report(_ problem: String) {
     problemCount += 1
@@ -73,6 +92,9 @@ final class Verifier: @unchecked Sendable {
         } else {
           observed[key, default: []].append(flow)
         }
+      case .transaction(let transaction, _) where partial.contains(transaction.uid ?? ""):
+        // A lost packet can hold up the end of a connection for long after its flow.
+        break
       case .transaction(let transaction, _):
         transactions[transaction.uid ?? "", default: []].append(transaction)
       default: break
@@ -142,8 +164,8 @@ final class Verifier: @unchecked Sendable {
     }
     if !sameTotals { faults.append("totals") }
     if found.state != state { faults.append("state \(found.state.rawValue)") }
-    if abs(start - Double(expected.firstMicrosecond)) >= 1.5 { faults.append("start \(start)") }
-    if abs(start + found.duration * 1e6 - end) >= 1.5 { faults.append("end") }
+    if abs(start - Double(expected.firstMicrosecond)) >= tolerance { faults.append("start \(start)") }
+    if abs(start + found.duration * 1e6 - end) >= tolerance { faults.append("end") }
     // Edits may change what a monitor should report. Show the result without a verdict.
     if expected.edited {
       editedFlows += 1
@@ -159,13 +181,16 @@ final class Verifier: @unchecked Sendable {
     } else {
       report("\(expected.name): wrong \(faults.joined(separator: ", ")). Expected \(expected) found \(found)")
     }
-    settling.append(Match(expected: expected, uid: found.uid))
+    settling.append(Match(expected: expected, uid: found.uid, details: found.details ?? ProtocolDetails()))
   }
+
+  /// Settled flows that lack bytes.
+  private var partial: Set<String> = []
 
   private func settle(final: Bool) {
     settling.removeAll { match in
       let found = transactions[match.uid] ?? []
-      let wanted = match.expected.transactions
+      let wanted = wanted(match.expected)
       // SwiftFlow reports an unanswered DNS query after ten seconds.
       guard
         final || (found.count >= wanted.count && match.expected.lastMicrosecond + 60_000_000 < clock)
@@ -177,8 +202,10 @@ final class Verifier: @unchecked Sendable {
         path.fromClient.missingBytes + path.fromServer.missingBytes > 0
       {
         partialFlows += 1
+        if !final { partial.insert(match.uid) }
         return true
       }
+      coverage?.note(match.expected, found, match.details)
       var left = found
       for item in wanted {
         guard let place = left.firstIndex(where: { Self.agree(item, $0) }) else {
@@ -196,6 +223,24 @@ final class Verifier: @unchecked Sendable {
                 + "\(seen ?? "missing"), expected \(value)")
           }
         }
+        // These truth records say everything, so any other value is wrong.
+        for (name, field) in Self.details[item.kind] ?? [:] where item.fields?[name] == nil {
+          if let seen = twin.bufferText(field) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is \(seen), expected none")
+          }
+        }
+        for (name, fromClient) in [("sent_file", true), ("received_file", false)]
+        where Self.namesFiles.contains(item.kind) && item.fields?[name] == nil {
+          if let file = twin.files.first(where: { $0.fromClient == fromClient }) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has the file \(file), expected none")
+          }
+        }
+        if ["smtp", "imap", "pop3"].contains(item.kind) {
+          let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"] == nil ? 0 : 1)
+          if twin.files.count != count {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has \(twin.files.count) files, expected \(count)")
+          }
+        }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       if let extra = left.first {
@@ -207,9 +252,49 @@ final class Verifier: @unchecked Sendable {
     }
   }
 
+  /// The detail fields by transaction type, for types whose truth records name every one.
+  private static let details: [String: [String: TransactionField]] = [
+    "http": ["host": .httpHost, "user_agent": .httpUserAgent],
+    "sip": [
+      "call_id": .sipCallID, "from": .sipFrom, "to": .sipTo, "user": .sipUser, "user_agent": .sipUserAgent,
+      "server": .sipServer,
+    ],
+    "dhcp": [
+      "mac": .dhcpClientHardware, "host_name": .dhcpHostName, "vendor_class": .dhcpVendorClass,
+      "assigned_addr": .dhcpAddress, "server": .dhcpServer, "lease_time": .dhcpLeaseSeconds,
+    ],
+    "ntp": ["stratum": .ntpStratum, "ref_id": .ntpReference],
+    "syslog": [
+      "facility": .syslogFacility, "severity": .syslogSeverity, "host": .syslogHost, "program": .syslogProgram,
+      "message": .syslogMessage,
+    ],
+    "coap": ["host": .coapHost, "content_format": .coapContentFormat],
+    "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
+    "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
+    "tacacs": [
+      "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
+      "message": .tacacsMessage,
+    ],
+  ]
+
+  /// The types whose truth records name every file.
+  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data"]
+  private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
+    found.files.first { $0.fromClient == fromClient }.map {
+      ([$0.sha256, "\($0.totalBytes)"] + [$0.name].compactMap { $0 }).joined(separator: " ")
+    }
+  }
+
   /// SwiftFlow's value for a field in the truth file, whose names follow Zeek.
   private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
-    switch name {
+    if let field = details[found.type]?[name] { return found.bufferText(field) }
+    return switch name {
+    case "message_file": found.files.first { $0.mimeType == "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes)" }
+    case "attachments":
+      found.files.filter { $0.mimeType != "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
+        .joined(separator: ", ")
+    case "sent_file": file(true, of: found)
+    case "received_file": file(false, of: found)
     case "server_name": found.bufferText(.tlsSni)
     case "version": found.bufferText(.tlsVersion)
     case "cipher": found.bufferText(found.type == "krb5" ? .krbCipher : .tlsCipher)
@@ -228,6 +313,10 @@ final class Verifier: @unchecked Sendable {
     case "helo": found.bufferText(.mailHelo)
     case "mailfrom": found.bufferText(.mailFrom)
     case "rcptto": found.bufferText(.mailTo)
+    case "user" where found.type == "ssh-auth": found.details["user"].first
+    case "key": found.details["key"].first
+    case "orig_bytes": "\(found.bytesOut)"
+    case "resp_bytes": "\(found.bytesIn)"
     case "user":
       found.bufferText(
         ["ldap": .ldapBindDN, "smb": .ntlmUser, "mysql": .dbUser, "pgsql": .dbUser][found.type] ?? .ftpUser)

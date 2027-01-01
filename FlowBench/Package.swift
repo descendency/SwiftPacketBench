@@ -26,6 +26,7 @@ let package = Package(
       dependencies: [
         .product(name: "FlowCraft", package: "SwiftPacketBench"),
         .product(name: "SwiftFlowCore", package: "SwiftFlow"),
+        .product(name: "SwiftPacketCapture", package: "SwiftPacket"),
         .product(name: "SwiftPacketCore", package: "SwiftPacket"),
       ]),
   ])

@@ -245,6 +245,7 @@ struct TLSSession {
     var session = TLSSession(options, out)
     if options.version == 0x0304 { try session.modern() } else { try session.classic() }
     session.flush()
+    for item in session.asked { session.out.expectInside(item) }
     out = session.out
     return session.places
   }
@@ -317,14 +318,21 @@ struct TLSSession {
     if options.version == 0x0304 { (client, server) = writer }
   }
 
+  /// What the secrets add in TLS 1.3, where the certificates and the chosen protocol are encrypted.
+  private var hidden = [String: String]()
+
   private mutating func expect(_ outcome: ExpectedTransaction.Outcome, _ response: String? = nil) {
     let version = [
       0x0300: "SSL 3.0", 0x0301: "TLS 1.0", 0x0302: "TLS 1.1", 0x0303: "TLS 1.2",
     ][Int(options.version)] ?? "TLS 1.2"
     if options.sendsName { fields["server_name"] = host }
-    out.expect(
-      ExpectedTransaction(
-        "tls", request: options.sendsName ? host : version, response: response, outcome, fields: fields))
+    let clear = ExpectedTransaction(
+      "tls", request: options.sendsName ? host : version, response: response, outcome, fields: fields)
+    var opened = clear
+    opened.fields?.merge(hidden) { $1 }
+    // The client's alert is encrypted too.
+    if options.version == 0x0304, options.rejection != nil, outcome == .ok { opened.outcome = .error }
+    out.expect(clear, opened: opened)
   }
 
   // MARK: ClientHello
@@ -485,11 +493,10 @@ struct TLSSession {
         chain.append(parent.encoded(&rng))
       }
     }
-    if options.version < 0x0304 {
-      fields["certificate"] = hex(Fingerprint.sha256(chain[0]))
-      fields["subject"] = "CN=\(subject)"
-      fields["issuer"] = "CN=\(leaf.issuer)"
-    }
+    let shown = [
+      "certificate": hex(Fingerprint.sha256(chain[0])), "subject": "CN=\(subject)", "issuer": "CN=\(leaf.issuer)",
+    ]
+    if options.version < 0x0304 { fields.merge(shown) { $1 } } else { hidden.merge(shown) { $1 } }
     return chain
   }
 
@@ -592,6 +599,8 @@ struct TLSSession {
       if options.browser { try change(false) }
       client = writer(secret)
       try send(false, Kind.data, request(0))
+      // A server that refuses early data never reads the request.
+      if !accepted { asked = [] }
       earlyWriter = client
       client = nil
       flush()
@@ -649,6 +658,7 @@ struct TLSSession {
     if options.sendsName { accepted += Self.ext(0, []) }
     if let alpn = options.alpn {
       accepted += Self.ext(16, vector16(vector8(Array(alpn.utf8))))
+      hidden["next_protocol"] = alpn
       out.cover("application.\(alpn)")
     }
     if let limit = options.recordLimit { accepted += Self.ext(28, be(UInt16(limit))) }
@@ -959,6 +969,21 @@ struct TLSSession {
     vector24(body)[..<3] + [type, flags] + be(UInt32(stream)) + body
   }
 
+  /// Requests inside this session that have no answer yet.
+  private var asked = [ExpectedTransaction]()
+  /// The number that a DNS question and its answer share.
+  private var question = [UInt8]()
+
+  private mutating func ask(_ kind: String, _ request: String) {
+    asked.append(ExpectedTransaction(kind, request: request, .unanswered, fields: kind == "dns" ? nil : ["host": host]))
+  }
+  private mutating func answered(_ response: String) {
+    guard !asked.isEmpty else { return }
+    var item = asked.removeFirst()
+    (item.response, item.outcome) = (response, .ok)
+    out.expectInside(item)
+  }
+
   private mutating func request(_ number: Int) -> [UInt8] {
     let size = min(out.upSize(), Self.largestBody)
     let path = "/item/\(out.number(1..<100_000))"
@@ -966,6 +991,7 @@ struct TLSSession {
     case "h2":
       // Indexed method, scheme and path fields of RFC 7541, and a literal host.
       let post = size > 0
+      ask("http2", "\(post ? "POST" : "GET") \(path)")
       let fields =
         [post ? 0x83 : 0x82, 0x87, 4] + vector8(Array(path.utf8)) + [1]
         + vector8(Array(host.utf8))
@@ -975,8 +1001,11 @@ struct TLSSession {
       return bytes
     case "dot":
       let name = [4] + Array("name".utf8) + [7] + Array("example".utf8) + [4] + Array("test".utf8) + [0]
-      return vector16(out.rng.bytes(2) + [1, 0, 0, 1, 0, 0, 0, 0, 0, 0] + name + [0, 1, 0, 1])
+      question = out.rng.bytes(2)
+      ask("dns", "A name.example.test")
+      return vector16(question + [1, 0, 0, 1, 0, 0, 0, 0, 0, 0] + name + [0, 1, 0, 1])
     default:
+      ask("http", "\(size == 0 ? "GET" : "POST") \(path)")
       let head =
         size == 0
         ? "GET \(path) HTTP/1.1\r\nHost: \(host)\r\n\r\n"
@@ -1001,13 +1030,16 @@ struct TLSSession {
     defer { streamNumber += 2 }
     switch options.alpn {
     case "h2":
+      answered("200")
       let settings = streamNumber == 1 ? Self.frame(4, 0, 0, []) + Self.frame(4, 1, 0, []) : []
       return settings + Self.frame(1, 4, streamNumber, [0x88]) + Self.body(size, streamNumber)
     case "dot":
       let name = [4] + Array("name".utf8) + [7] + Array("example".utf8) + [4] + Array("test".utf8) + [0]
       let answer = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1] as [UInt8]
-      return vector16(out.rng.bytes(2) + [0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0] + name + [0, 1, 0, 1] + answer)
+      answered("NOERROR, 1 answer(s)")
+      return vector16(question + [0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0] + name + [0, 1, 0, 1] + answer)
     default:
+      answered("200 OK")
       let head = "HTTP/1.1 200 OK\r\nContent-Length: \(size)\r\n\r\n"
       return Array(head.utf8) + Array(repeating: 0x5a, count: size)
     }

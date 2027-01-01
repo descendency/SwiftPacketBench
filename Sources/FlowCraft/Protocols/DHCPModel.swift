@@ -74,6 +74,10 @@ struct DHCPModel: ProtocolModel {
     let relayed: Bool
     var agent: [UInt8]
     let server: [UInt8]
+    /// What the last request and answer say.
+    private var asked: [UInt8: [UInt8]] = [:]
+    private var given: [UInt8: [UInt8]] = [:]
+    private var device: [UInt8] = []
 
     init(_ out: ConversationBuilder, relayed: Bool) {
       self.out = out
@@ -116,6 +120,8 @@ struct DHCPModel: ProtocolModel {
       bytes = filled(bytes, max(300, bytes.count))
       if fromServer { out.server(Content(bytes), pause: pause) } else { out.client(Content(bytes), pause: pause) }
       out.cover("message.\(kind.map { messages[$0]! } ?? "BOOTP")")
+      let values = Dictionary(all.map { ($0.0, $0.1) }) { $1 }
+      if fromServer { given = values } else { (asked, device) = (values, hardware) }
       for (code, value) in all {
         out.cover("option.\(DHCPModel.options[code]!)")
         if value.count > 255 { out.cover("option.split") }
@@ -135,14 +141,23 @@ struct DHCPModel: ProtocolModel {
 
     mutating func finish(_ request: UInt8?, _ response: UInt8?, _ address: [UInt8]? = nil, ok: Bool = true) {
       let name = request.map { messages[$0]! } ?? "BOOTP"
+      func text(_ values: [UInt8: [UInt8]], _ code: UInt8) -> String? { values[code].map { String(decoding: $0, as: UTF8.self) } }
+      func place(_ bytes: [UInt8]?) -> String? { bytes?.map(String.init).joined(separator: ".") }
+      var fields: [String: String?] = [
+        "mac": device.map { hex([$0]) }.joined(separator: ":"), "host_name": text(asked, 12),
+        "vendor_class": text(asked, 60), "server": place(asked[54]),
+      ]
       guard let response else {
         // A client that gives its address back expects no answer.
         let quiet = request == 4 || request == 7
-        return out.expect(ExpectedTransaction("dhcp", request: "\(name) \(shown)", quiet ? .ok : .unanswered))
+        return out.expect(ExpectedTransaction("dhcp", request: "\(name) \(shown)", quiet ? .ok : .unanswered, fields: details(fields)))
       }
+      fields["server"] = place(given[54])
+      fields["assigned_addr"] = place(address)
+      fields["lease_time"] = given[51].map { String($0.reduce(0) { $0 << 8 | Int($1) }) }
       let answer = response == 0 ? "BOOTP" : messages[response]!
-      let place = address.map { " " + $0.map(String.init).joined(separator: ".") } ?? ""
-      out.expect(ExpectedTransaction("dhcp", request: "\(name) \(shown)", response: answer + place, ok ? .ok : .error))
+      let suffix = place(address).map { " " + $0 } ?? ""
+      out.expect(ExpectedTransaction("dhcp", request: "\(name) \(shown)", response: answer + suffix, ok ? .ok : .error, fields: details(fields)))
     }
 
     static let wanted: [UInt8] = [1, 3, 6, 15, 26, 28, 42, 51, 58, 59, 108, 114, 119, 121]

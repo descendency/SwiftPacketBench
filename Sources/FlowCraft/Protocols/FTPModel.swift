@@ -141,6 +141,16 @@ struct FTPModel: ProtocolModel {
         } else if content.count > 0 {
           data.send(Message(fromServer: fromServer, content, pause: pause))
         }
+        var digest = FileDigest()
+        digest.add(content)
+        let name = fields["arg"]
+        var fields = [String: String]()
+        fields["arg"] = name
+        fields[fromServer ? "received_file" : "sent_file"] = digest.text(name: name)
+        let opened = ExpectedTransaction(
+          "ftp-data", request: name ?? command, response: "\(content.count) bytes", .ok, fields: fields)
+        // The commands are encrypted as well then, and nothing else tells what this connection is for.
+        if isProtected { data.expectInside(opened) } else { data.expect(opened) }
       }
       if isProtected { out.cover("data.protected") }
       conversation.ending = failure != nil ? (client ? .reset : .resetByServer) : fromServer ? .closedByServer : .closed

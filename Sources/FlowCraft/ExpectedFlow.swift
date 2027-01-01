@@ -34,6 +34,9 @@ public struct ExpectedFlow: Codable, Equatable, Sendable {
   /// How the connection really ended. A path that is cut leaves it open.
   public var ending: Conversation.Ending
   public let transactions: [ExpectedTransaction]
+  /// What a monitor should report in place of `transactions` if it has the secrets of `keyLog`.
+  /// Nil if they make no difference.
+  public let decrypted: [ExpectedTransaction]?
   public let behaviours: [String]
   /// The protocol model, if one wrote the messages.
   public let `protocol`: String?

@@ -21,6 +21,12 @@ func behaviourList(_ groups: KeyValuePairs<String, String>) -> [Behaviour] {
   }
 }
 
+/// The fields that have a value.
+func details(_ values: [String: String?]) -> [String: String]? {
+  let known = values.compactMapValues { $0?.isEmpty == false ? $0 : nil }
+  return known.isEmpty ? nil : known
+}
+
 extension String {
   var base64: String { Data(utf8).base64EncodedString() }
 }

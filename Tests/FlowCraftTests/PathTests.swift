@@ -27,7 +27,7 @@ private func run(
     ExpectedFlow(
       id: 0, name: "test", scripted: true, edited: false, transport: .tcp, client: "", server: "",
       clientPort: 1, serverPort: 80, firstMicrosecond: 0, lastMicrosecond: 0, ending: ending,
-      transactions: [], behaviours: [], protocol: nil, keyLog: nil),
+      transactions: [], decrypted: nil, behaviours: [], protocol: nil, keyLog: nil),
     path: PathTally(path, client: 7, server: 9))
   var steps = [PacketStep]()
   while let step = packets.next() {

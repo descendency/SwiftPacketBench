@@ -98,6 +98,7 @@ struct HTTP2Model: ProtocolModel {
         try session.run(Web("GET", "/", down: 900))
         let parts = WebTraffic.websocket(&session.out)
         try session.tunnel(WebTraffic.socket, parts)
+        session.out.expect(WebTraffic.socketRecord)
         session.out.cover("websocket")
       },
       recipe("priority", 40) { session in
@@ -429,12 +430,7 @@ struct HTTP2Session: WebSession {
   }
 
   mutating func note(_ web: Web, _ status: Int?, _ outcome: ExpectedTransaction.Outcome? = nil) {
-    let result = outcome ?? ((status ?? 0) >= 400 ? .error : .ok)
-    let target = web.method == "CONNECT" && web.tunnel == nil ? "CONNECT" : "\(web.method) \(web.path)"
-    out.expect(
-      ExpectedTransaction(
-        "http2", request: target, response: status.map(String.init), result,
-        fields: ["host": web.host, "user_agent": Web.agent]))
+    out.expect(web.expected("http2", status, outcome))
   }
 
   mutating func run(_ items: [Web], together: Bool, pause: UInt64) throws {

@@ -39,14 +39,15 @@ struct POP3Model: ProtocolModel {
   /// One command. A reply of several lines ends with a dot.
   private static func ask(
     _ command: String, _ reply: String?, body: Content? = nil, _ out: inout ConversationBuilder,
-    pause: UInt64 = 0
+    pause: UInt64 = 0, fields: [String: String]? = nil
   ) {
     out.say(command, pause: pause)
-    respond(command, reply, body: body, &out)
+    respond(command, reply, body: body, &out, fields: fields)
   }
 
   private static func respond(
-    _ command: String, _ reply: String?, body: Content? = nil, _ out: inout ConversationBuilder
+    _ command: String, _ reply: String?, body: Content? = nil, _ out: inout ConversationBuilder,
+    fields: [String: String]? = nil
   ) {
     let words = command.split(separator: " ")
     let verb = String(words[0])
@@ -61,7 +62,8 @@ struct POP3Model: ProtocolModel {
     let ok = reply?.hasPrefix("+OK")
     out.expect(
       ExpectedTransaction(
-        "pop3", request: shown, response: reply, ok == nil ? .unanswered : ok! ? .ok : .error))
+        "pop3", request: shown, response: reply, ok == nil ? .unanswered : ok! ? .ok : .error,
+        fields: fields))
     out.cover("command.\(verb)")
     if let ok { out.cover(ok ? "result.ok" : "result.error") }
     if verb == "LIST" || verb == "UIDL" {
@@ -110,22 +112,23 @@ struct POP3Model: ProtocolModel {
     _ out: inout ConversationBuilder, kinds: [MailMessage]? = nil, deletes: Bool = true
   ) {
     let count = kinds?.count ?? min(out.exchanges(), 100)
-    var messages = [(MailMessage, Content)]()
+    var messages = [(MailMessage, MailMessage.Mail)]()
     for number in 0..<count {
       let kind = kinds?[number] ?? out.pick(MailMessage.allCases)
       let size = out.downSize()
-      messages.append((kind, kind.content(size: size, &out.rng)))
+      messages.append((kind, kind.mail(size: size, &out.rng)))
     }
-    let total = messages.reduce(0) { $0 + $1.1.count }
+    let total = messages.reduce(0) { $0 + $1.1.content.count }
     ask("STAT", "+OK \(count) \(total)", &out)
     ask(
       "LIST", "+OK \(count) messages",
-      body: lines(messages.enumerated().map { "\($0.offset + 1) \($0.element.1.count)" }), &out)
+      body: lines(messages.enumerated().map { "\($0.offset + 1) \($0.element.1.content.count)" }), &out)
     ask("UIDL", "+OK", body: lines((1...count).map { "\($0) uid-\($0)" }), &out)
-    for (number, (kind, message)) in messages.enumerated() {
+    for (number, (kind, mail)) in messages.enumerated() {
+      let message = mail.content
       ask(
         "RETR \(number + 1)", "+OK \(message.count) octets", body: MailMessage.stuffed(message), &out,
-        pause: number == 0 ? 0 : out.pause())
+        pause: number == 0 ? 0 : out.pause(), fields: mail.fields)
       out.cover(kind.behaviour)
       if deletes { ask("DELE \(number + 1)", "+OK Marked for deletion", &out) }
     }

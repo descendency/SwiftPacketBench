@@ -129,6 +129,7 @@ struct NTPModel: ProtocolModel {
     reply.receive = request.transmit + milliseconds(out.number(1..<40))
     reply.transmit = reply.receive + milliseconds(1)
     var shown: String
+    var source: String?
     if let kiss = options.kiss {
       (reply.stratum, reply.leap) = (0, 3)
       reply.source = Array(kiss.utf8)
@@ -138,10 +139,12 @@ struct NTPModel: ProtocolModel {
       let clock = options.clock ?? "GPS"
       reply.source = Array((clock + "\0\0\0").utf8.prefix(4))
       shown = "stratum 1 \(clock)"
+      source = clock
       out.cover("source.\(clock)", "stratum.primary")
     } else {
       reply.source = [198, 51, 100, UInt8(out.number(1..<255))]
-      shown = "stratum \(options.stratum) \(reply.source.map(String.init).joined(separator: "."))"
+      source = reply.source.map(String.init).joined(separator: ".")
+      shown = "stratum \(options.stratum) \(source!)"
       out.cover(options.stratum == 16 ? "stratum.unsynchronized" : "stratum.secondary")
     }
     if options.kiss == nil {
@@ -151,7 +154,10 @@ struct NTPModel: ProtocolModel {
     }
     out.server(Content(options.sign?(reply.bytes, true, &out) ?? reply.bytes), pause: 60)
     out.cover("mode.\(modes[reply.mode]!)", "leap.\(["none", "insert", "delete", "unsynchronized"][Int(reply.leap)])")
-    out.expect(ExpectedTransaction("ntp", request: text, response: shown, options.kiss == nil ? .ok : .error))
+    out.expect(
+      ExpectedTransaction(
+        "ntp", request: text, response: shown, options.kiss == nil ? .ok : .error,
+        fields: details(["stratum": String(reply.stratum), "ref_id": source])))
   }
 
   private static func time(_ name: String, _ weight: UInt64, _ change: @escaping @Sendable (inout Options) -> Void)

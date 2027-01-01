@@ -324,9 +324,12 @@ def check_http(flow, client, server, marks):
         transactions.append({
             "kind": "http", "request": f"{method} {target}",
             "response": f"{final.status_code} {reason}",
-            "outcome": "error" if final.status_code >= 400 else "ok"})
+            "outcome": "error" if final.status_code >= 400 else "ok",
+            "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
+                       if name in headers}})
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
+            transactions.append(FlowWeb.socket_record(target))
             seen.add("websocket")
         if switched:
             place = len(server)
@@ -644,7 +647,7 @@ def check_flow(flow, proven):
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
-    elif kinds == {"http"}:
+    elif "http" in kinds:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
     elif kinds == {"dns"}:
@@ -654,8 +657,14 @@ def check_flow(flow, proven):
     else:
         check(not truth["behaviours"], "behaviours without a transaction")
         return "transport only"
-    check(order(found) == order(truth["transactions"]),
-          f"transactions are {found}, expected {truth['transactions']}")
+    found, opened = FlowSecrets.views(found)
+    for items, wanted in ((found, truth["transactions"]), (opened, truth.get("decrypted"))):
+        if wanted is None:
+            check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
+        else:
+            check(order(items) == order(wanted),
+                  f"transactions are {[item for item in items if item not in wanted]}, "
+                  f"expected {[item for item in wanted if item not in items]}")
     claimed = set(truth["behaviours"])
     check(claimed <= seen, f"claims without evidence: {sorted(claimed - seen)}")
     proven[f"{kind}/{truth['transport']}"] |= claimed

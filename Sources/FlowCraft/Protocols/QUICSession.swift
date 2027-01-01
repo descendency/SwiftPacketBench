@@ -475,6 +475,9 @@ struct QUICSession {
     return Self.message(1, body)
   }
 
+  /// The server's certificate, which only the secrets show.
+  private var hidden = [String: String]()
+
   private mutating func expect(_ outcome: ExpectedTransaction.Outcome, _ error: String? = nil, answered: Bool = true) {
     let name = version == Self.version2 ? "QUIC v2" : "QUIC v1"
     fields["version"] = name
@@ -482,7 +485,13 @@ struct QUICSession {
     fields["next_protocol"] = options.alpn
     if outcome == .ok { fields["cipher"] = options.suite.name }
     let response = error ?? ([name, options.alpn] + (outcome == .ok ? [options.suite.name] : [])).joined(separator: ", ")
-    out.expect(ExpectedTransaction("quic", request: host, response: answered ? response : nil, outcome, fields: fields))
+    let clear = ExpectedTransaction("quic", request: host, response: answered ? response : nil, outcome, fields: fields)
+    var opened = clear
+    opened.fields?.merge(hidden) { $1 }
+    if let alert = options.rejection, outcome == .ok {
+      (opened.outcome, opened.response) = (.error, [42: "bad_certificate"][alert])
+    }
+    out.expect(clear, opened: opened)
   }
 
   static func close(_ code: Int, frame: Int? = 0, _ reason: String = "") -> [UInt8] {
@@ -644,6 +653,9 @@ struct QUICSession {
       var parent = Certificate(subject: "Bench Issuing CA 1", issuer: "Bench Root CA", key: options.key)
       parent.authority = true
       let chain = [leaf.encoded(&rng), parent.encoded(&rng)]
+      hidden = [
+        "certificate": hex(Fingerprint.sha256(chain[0])), "subject": "CN=\(host)", "issuer": "CN=\(leaf.issuer)",
+      ]
       flight += Self.message(11, [0] + vector24(chain.flatMap { vector24($0) + [0, 0] }))
       let scheme: [UInt8] = options.key == .p256 ? [4, 3] : [8, 4]
       flight += Self.message(15, scheme + vector16(Certificate.signature(options.key, &out.rng)))

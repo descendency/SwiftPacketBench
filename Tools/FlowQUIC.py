@@ -14,11 +14,12 @@ import dns.message
 import pylsqpack
 from cryptography import x509
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 
 from FlowSecrets import Bad, Reader, expand, mac, need
-from FlowWeb import check_fields, web_facts
+from FlowWeb import check_fields, socket_record, web_facts
 
 VERSIONS = {1: "QUIC v1", 0x6B3343CF: "QUIC v2"}
 SALTS = {
@@ -252,7 +253,7 @@ class QUIC:
         self.retired = set()
         self.stops = set()
         # HTTP/3
-        self.web = {}
+        self.web, self.questions = {}, []
         self.pushes = {}
         self.settings = [None, None]
         self.decoders = [pylsqpack.Decoder(0, 0), pylsqpack.Decoder(0, 0)]
@@ -705,6 +706,8 @@ class QUIC:
                 leaf = x509.load_der_x509_certificate(chain.vector(3))
                 chain.vector(2)
                 if side:
+                    self.hidden = {"certificate": hashlib.sha256(leaf.public_bytes(Encoding.DER)).hexdigest(),
+                                   "subject": leaf.subject.rfc4514_string(), "issuer": leaf.issuer.rfc4514_string()}
                     names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
                     need(self.fields["server_name"] in names.get_values_for_type(x509.DNSName), "another name")
                     x509.load_der_x509_certificate(chain.vector(3))
@@ -868,6 +871,9 @@ class QUIC:
         if side:
             need(message.question == self.web[stream].question and message.answer, "another answer")
             self.seen.add("application.doq")
+            name = message.question[0].name.to_text(True)
+            self.questions.append({"kind": "dns", "request": f"A {name}", "outcome": "ok", "inside": True,
+                                   "response": f"NOERROR, {len(message.answer)} answer(s)"})
         else:
             self.web[stream] = message
 
@@ -1128,6 +1134,7 @@ class QUIC:
                     self.seen.add("close.idle")
             else:
                 need(self.closed == "bad_certificate" and self.closed_side == 0, "an unfinished handshake")
+                item["hidden_outcome"] = {"outcome": "error", "response": self.closed}
         elif self.closed:
             need(self.closed_level == INITIAL and self.closed_side == 1, "a refusal at a wrong place")
             item.update(outcome="error", response=self.closed)
@@ -1137,7 +1144,32 @@ class QUIC:
             item["outcome"] = "unanswered"
         if self.offers_early:
             self.seen.add("early-data.accepted" if self.early_accepted else "early-data.rejected")
-        return self.seen, [item]
+        item["hidden"] = self.hidden
+        return self.seen, [item] + (self.questions if self.doq else self.requests())
+
+    hidden = {}
+
+    def requests(self):
+        """One record for each request that the client sent or the server promised."""
+        items = []
+        for number, exchange in list(self.web.items()) + list(self.pushes.items()):
+            request, answer = exchange.request, exchange.answer
+            if not request or ":method" not in request:
+                continue
+            item = {"kind": "http3", "inside": True, "fields": {"host": request[":authority"]}}
+            item["request"] = request[":method"] + (f" {request[':path']}" if ":path" in request else "")
+            if "user-agent" in request:
+                item["fields"]["user_agent"] = request["user-agent"]
+            stopped = (getattr(exchange, "cancelled", False) if exchange.pushed
+                       else any(half.reset for half in self.streams[number]))
+            if answer:
+                item["response"] = answer[":status"]
+            item["outcome"] = ("error" if stopped or answer and answer[":status"] >= "400" else
+                               "ok" if answer else "unanswered")
+            items.append(item)
+            if request.get(":protocol") == "websocket":
+                items.append({"inside": True, **socket_record(request[":path"])})
+        return items
 
 
 def check_quic(flow, log):

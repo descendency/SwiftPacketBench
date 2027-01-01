@@ -11,6 +11,9 @@ import hmac
 import struct
 import zlib
 
+import dns.message
+import hpack
+
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
@@ -176,6 +179,7 @@ class TLS:
         # The same bytes in order, for protocols that start in clear text.
         self.turns = []
         self.web = True
+        self.hidden = {}
         self.requested = False
         self.early = None
         self.verify = [b"", b""]
@@ -295,7 +299,9 @@ class TLS:
         elif kind == 8:
             for number, value in extensions(reader):
                 if number == 16:
-                    self.seen.add(f"application.{Reader(Reader(value).vector(2)).vector(1).decode()}")
+                    protocol = Reader(Reader(value).vector(2)).vector(1).decode()
+                    self.hidden["next_protocol"] = protocol
+                    self.seen.add(f"application.{protocol}")
                 if number == 42:
                     self.early = "accepted"
         elif kind in (11, 25):
@@ -574,10 +580,12 @@ class TLS:
             self.seen.add("certificate.wildcard")
         elif self.name:
             need(self.name in hosts, "the certificate is for another host")
-        if not self.modern and not self.second:
-            self.fields["certificate"] = hashlib.sha256(chain[0]).hexdigest()
-            self.fields["subject"] = leaf.subject.rfc4514_string()
-            self.fields["issuer"] = leaf.issuer.rfc4514_string()
+        if not self.second:
+            # TLS 1.3 encrypts its certificates.
+            place = self.hidden if self.modern else self.fields
+            place["certificate"] = hashlib.sha256(chain[0]).hexdigest()
+            place["subject"] = leaf.subject.rfc4514_string()
+            place["issuer"] = leaf.issuer.rfc4514_string()
 
     def staple(self, data):
         need(data[0] == 0x30 and bytes.fromhex("2b0601050507300101") in data[:32], "not an OCSP answer")
@@ -679,16 +687,76 @@ def tls_result(tls, fields):
                        if side == 0 and not finished[1] and not tls.modern)
         outcome = "error" if rejected else "ok"
         response = f"{fields['version']}, {fields['cipher']}"
-    item = {"kind": "tls", "request": request, "outcome": outcome, "fields": fields}
+    item = {"kind": "tls", "request": request, "outcome": outcome, "fields": fields, "hidden": tls.hidden}
     if response:
         item["response"] = response
+    if tls.modern and not tls.finished[0] and any(side == 0 and level == 2 for side, level, _, _ in tls.alerts):
+        item["hidden_outcome"] = {"outcome": "error"}
     return item
+
+
+def web_requests(client, server):
+    """The requests inside a plain session of the TLS model, read as HTTP/1.1, HTTP/2 or DNS."""
+    items = []
+    if client.startswith(b"PRI * "):
+        asked, answers = {}, {}
+        for side, stream in enumerate((client[24:], server)):
+            table, frames = hpack.Decoder(), Reader(stream)
+            while frames:
+                size, kind, _, number = frames.number(3), frames.number(1), frames.number(1), frames.number(4)
+                body = frames.take(size)
+                if kind == 1:
+                    (answers if side else asked)[number] = dict(table.decode(body))
+        for number, fields in asked.items():
+            answer = answers.get(number)
+            items.append(({"kind": "http2", "request": f"{fields[':method']} {fields[':path']}",
+                           "fields": {"host": fields[":authority"]}}, answer and answer[":status"]))
+    elif client[:4] in (b"GET ", b"POST"):
+        def parts(stream):
+            while stream:
+                head, _, stream = stream.partition(b"\r\n\r\n")
+                first, *lines = head.decode().split("\r\n")
+                fields = dict(line.split(": ", 1) for line in lines)
+                yield first, fields
+                stream = stream[int(fields.get("Content-Length", 0)):]
+        answers = [first.split(" ", 1)[1] for first, _ in parts(server)]
+        for index, (first, fields) in enumerate(parts(client)):
+            items.append(({"kind": "http", "request": first.removesuffix(" HTTP/1.1"), "fields": {"host": fields["Host"]}},
+                          answers[index] if index < len(answers) else None))
+    else:
+        def messages(stream):
+            reader = Reader(stream)
+            while reader:
+                yield dns.message.from_wire(reader.vector(2))
+        questions, answers = list(messages(client)), list(messages(server))
+        need(len(questions) == len(answers), "a question without an answer")
+        for question, answer in zip(questions, answers):
+            need(question.is_response(answer), "an answer to another question")
+            name = question.question[0]
+            items.append(({"kind": "dns", "request": f"A {name.name.to_text(True)}"},
+                          f"NOERROR, {len(answer.answer)} answer(s)"))
+    for item, answer in items:
+        item.update({"response": answer, "outcome": "ok"} if answer else {"outcome": "unanswered"})
+        item["inside"] = True
+    return [item for item, _ in items]
+
+
+def views(items):
+    """The records of a monitor without the secrets, and of one that has them."""
+    marks = ("inside", "hidden", "hidden_outcome")
+    plain = [{name: value for name, value in item.items() if name not in marks} for item in items]
+    opened = [dict(part, **item.get("hidden_outcome", {})) for part, item in zip(plain, items)]
+    for part, item in zip(opened, items):
+        if item.get("hidden"):
+            part["fields"] = {**part["fields"], **item["hidden"]}
+    return [part for part, item in zip(plain, items) if not item.get("inside")], opened
 
 
 def check_tls(client, server, marks, log):
     tls = TLS(client, server, marks, log)
     seen, fields = tls.run()
-    return seen, [tls_result(tls, fields)]
+    readable = not tls.opaque and tls.answer is not None and any(tls.data)
+    return seen, [tls_result(tls, fields)] + (web_requests(*map(bytes, tls.data)) if readable else [])
 
 
 
@@ -751,6 +819,9 @@ class SSH:
         self.keystrokes = 0
         self.sftp = {}
         self.wrong_guess = False
+        self.inside = []
+        self.tried = None
+        self.forwards = []
         self.authenticated = False
 
     def run(self):
@@ -795,7 +866,20 @@ class SSH:
             self.seen.add("shell.keystrokes")
         item = {"kind": "ssh", "request": self.fields["client"], "response": self.fields["server"],
                 "outcome": "ok", "fields": self.fields}
-        return self.seen, [item]
+        return self.seen, [item] + self.inside
+
+    def record(self, kind, request, response, good, **fields):
+        """A transaction that only the secrets show."""
+        fields = {name: value for name, value in fields.items() if value is not None}
+        self.inside.append({"kind": kind, "request": request, "response": response,
+                            "outcome": "ok" if good else "error", "fields": fields, "inside": True})
+
+    def answer_login(self, response):
+        method, user, key = self.tried
+        if key is not None:
+            key = "SHA256:" + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip("=")
+        self.record("ssh-auth", f"{method} {user}", response,
+                    response in ("success", "accepted", "partial success"), user=user, key=key)
 
     def time(self, side):
         """When the next packet of one side is complete."""
@@ -959,19 +1043,23 @@ class SSH:
 
     def login(self, side, kind, reader):
         if kind == 50:
-            need(reader.vector(4) and reader.vector(4) == b"ssh-connection", "a bad login")
+            user = reader.vector(4).decode()
+            need(user and reader.vector(4) == b"ssh-connection", "a bad login")
             method = reader.vector(4).decode()
             self.method, self.query = method, False
+            self.tried = (method, user, None)
             if method == "password":
                 self.change = reader.number(1)
                 reader.vector(4)
                 if self.change:
                     reader.vector(4)
                     self.seen.add("auth.password-change")
+                    self.tried = ("password-change", user, None)
             elif method == "publickey":
                 signed = reader.number(1)
                 name, blob = reader.vector(4), reader.vector(4)
                 need(Reader(blob).vector(4) == name, "another key type")
+                self.tried = ("publickey" if signed else "publickey-query", user, blob)
                 if signed:
                     need(Reader(reader.vector(4)).vector(4) == name, "another signature")
                 else:
@@ -979,23 +1067,29 @@ class SSH:
             elif method == "keyboard-interactive":
                 reader.vector(4), reader.vector(4)
             elif method == "hostbased":
-                for _ in range(5):
-                    reader.vector(4)
+                values = [reader.vector(4) for _ in range(5)]
+                self.tried = (method, user, values[1])
             else:
                 need(method == "none", "an unknown login method")
             reader.end("a login")
             self.seen.add(f"auth.{method}")
         elif kind == 51:
             reader.vector(4)
-            self.seen.add("auth.partial-success" if reader.number(1) else "auth.failure")
+            partial = reader.number(1)
+            self.seen.add("auth.partial-success" if partial else "auth.failure")
+            self.answer_login("partial success" if partial else "failure")
         elif kind == 52:
             self.authenticated = True
+            self.answer_login("success")
             self.seen.add("auth.success")
         elif kind == 53:
             self.seen.add("auth.banner")
         elif kind == 60 and self.method == "publickey":
             need((reader.vector(4), reader.vector(4)) == self.query, "an answer for another key")
             self.seen.add("auth.publickey-query")
+            self.answer_login("accepted")
+        elif kind == 60 and self.method == "password":
+            self.answer_login("password expired")
 
     def ask_global(self, side, kind, reader):
         need(self.authenticated, "a request before login")
@@ -1005,9 +1099,17 @@ class SSH:
             known = {"keepalive@openssh.com": "keepalive", "hostkeys-00@openssh.com": "hostkeys"}
             self.seen.add(f"global.{known.get(name, name)}")
             self.asked = side if wants else None
+            self.forward = None
+            if "tcpip-forward" in name:
+                address, port = reader.vector(4).decode() or "*", reader.number(4)
+                self.forward = f"{name} {address}:{port}"
         else:
             need(self.asked == 1 - side, "an answer without a question")
             self.seen.add("global.success" if kind == 81 else "global.failure")
+            if self.forward:
+                rest = len(reader.data) - reader.place
+                text = f"port {reader.number(4)}" if rest == 4 else "OK"
+                self.record("ssh-forward", self.forward, text if kind == 81 else "refused", kind == 81)
 
     def channel(self, side, kind, reader):
         need(self.authenticated, "a channel before login")
@@ -1017,7 +1119,14 @@ class SSH:
             need(not any(item["numbers"].get(side) == number and item["closed"] != {0, 1}
                          for item in self.channels.values()), "a channel number is in use")
             self.channels[len(self.channels)] = {
-                "name": name, "numbers": {side: number}, "opener": side, "closed": set(), "exec": None}
+                "name": name, "numbers": {side: number}, "opener": side, "closed": set(), "exec": None,
+                "label": name, "count": [0, 0], "answer": None, "stream": [bytearray(), bytearray()]}
+            if name in ("direct-tcpip", "forwarded-tcpip"):
+                reader.take(8)
+                self.channels[len(self.channels) - 1]["label"] += f" {reader.vector(4).decode() or '*'}:{reader.number(4)}"
+            elif name.startswith("direct-streamlocal"):
+                reader.take(8)
+                self.channels[len(self.channels) - 1]["label"] += f" {reader.vector(4).decode()}"
             return
         number = reader.number(4)
         # The recipient's own number identifies the channel.
@@ -1035,20 +1144,27 @@ class SSH:
         elif kind == 92:
             item["closed"] = {0, 1}
             self.seen.add("channel.open-failure")
+            reader.number(4)
+            item["answer"] = f"open failed: {reader.vector(4).decode()}"
+            self.end_channel(item)
         elif kind == 93:
             self.seen.add("channel.window-adjust")
         elif kind == 94:
             data = reader.vector(4)
             self.seen.add("channel.data")
+            item["count"][side] += len(data)
             self.payload(item, side, data)
         elif kind == 95:
             need(reader.number(4) == 1, "an unknown stream")
+            item["count"][side] += len(reader.vector(4))
             self.seen.add("channel.extended-data")
         elif kind == 96:
             self.seen.add("channel.eof")
         elif kind == 97:
             item["closed"].add(side)
             self.seen.add("channel.close")
+            if item["closed"] == {0, 1}:
+                self.end_channel(item)
         elif kind == 98:
             name = reader.vector(4).decode()
             reader.number(1)
@@ -1056,8 +1172,27 @@ class SSH:
             item["request"] = name
             if name in ("exec", "subsystem"):
                 item["exec"] = reader.vector(4).decode()
+                item["label"] += f" {name} {item['exec']}"
+            elif name == "shell":
+                item["label"] += " shell"
+            elif name == "exit-status":
+                item["answer"] = f"exit {reader.number(4)}"
+            elif name == "exit-signal":
+                item["answer"] = f"signal {reader.vector(4).decode()}"
         elif kind == 100:
             self.seen.add("channel.request-failure")
+            item["answer"] = "refused"
+
+    def end_channel(self, item):
+        answer = item["answer"] or "closed"
+        sent = None
+        if (item["exec"] or "").startswith("scp -t"):
+            line, rest = bytes(item["stream"][0]).split(b"\n", 1)
+            _, size, name = line.split(b" ", 2)
+            need(len(rest) == int(size) + 1 and rest[-1] == 0, "a file of another size")
+            sent = f"{hashlib.sha256(rest[:-1]).hexdigest()} {int(size)} {name.decode()}"
+        self.record("ssh-channel", item["label"], answer, answer in ("closed", "exit 0"),
+                    orig_bytes=str(item["count"][0]), resp_bytes=str(item["count"][1]), sent_file=sent)
 
     def payload(self, item, side, data):
         if item["exec"] == "sftp":
@@ -1067,14 +1202,21 @@ class SSH:
                 size = int.from_bytes(stream[:4], "big")
                 self.file(side, stream[4], bytes(stream[5 : 4 + size]))
                 del stream[: 4 + size]
-        elif (item["exec"] or "").startswith("scp") and side == 0 and data.startswith(b"C0644 "):
-            self.seen.add("transfer.scp")
+        elif (item["exec"] or "").startswith("scp"):
+            item["stream"][side] += data
+            if side == 0 and data.startswith(b"C0644 "):
+                self.seen.add("transfer.scp")
         elif item["exec"] is None and item["name"] == "session" and side == 0 and len(data) == 1:
             self.keystrokes += 1
 
     def file(self, side, kind, body):
         if side == 0:
-            self.call = kind
+            self.call, self.asks = kind, Reader(body)
+            self.asks.number(4)
+            if kind == 6:
+                self.asks.vector(4)
+                need(self.asks.number(8) == len(self.moved), "a write at another place")
+                self.moved += self.asks.vector(4)
             return
         names = {(5, 103): "read", (6, 101): "write", (12, 104): "list", (18, 101): "manage",
                  (13, 101): "manage", (14, 101): "manage"}
@@ -1082,6 +1224,31 @@ class SSH:
             self.seen.add(f"sftp.{names[self.call, kind]}")
         if kind == 101 and int.from_bytes(body[4:8], "big") > 1:
             self.seen.add("sftp.error")
+        names = {16: "REALPATH", 17: "STAT", 18: "RENAME", 13: "REMOVE", 14: "MKDIR"}
+        answer = Reader(body)
+        answer.number(4)
+        if self.call in names:
+            text = [self.asks.vector(4).decode() for _ in range(2 if self.call == 18 else 1)]
+            response = "OK"
+            if kind == 104:
+                answer.number(4)
+                response = answer.vector(4).decode()
+            elif kind == 101 and answer.number(4):
+                response = answer.vector(4).decode()
+            self.record("sftp", " ".join([names[self.call], *text]), response, kind != 101 or not body[7])
+        elif self.call in (3, 11):
+            self.moved, self.path, self.listed = b"", self.asks.vector(4).decode(), self.call == 11
+            self.reads = self.call == 3 and self.asks.number(4) == 1
+        elif self.call == 5:
+            self.asks.vector(4)
+            need(self.asks.number(8) == len(self.moved), "a read at another place")
+            self.moved += answer.vector(4)
+        elif self.call == 4:
+            file = None
+            if not self.listed:
+                file = f"{hashlib.sha256(self.moved).hexdigest()} {len(self.moved)} {self.path}"
+            self.record("sftp", f"{'OPENDIR' if self.listed else 'OPEN'} {self.path}", "OK", True,
+                        received_file=file if self.reads else None, sent_file=None if self.reads else file)
 
 
 def check_ssh(client, server, marks, log):

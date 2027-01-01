@@ -220,7 +220,13 @@ extension DecodeCoverage {
     converse(flow, record) { bytes, fromServer in
       if isLoggedIn, mechanism != nil, bytes.first != 0x30 {
         guard let message = SASLProtectedMessage.parse(bytes) else { return .incomplete }
-        if GSSWrapToken(message.token)?.isSealed == true { shown.insert("session.sealed") }
+        let token = GSSWrapToken(message.token)
+        if let text = token?.signedMessage, let message = LDAPMessage.parse(text) {
+          shown.insert("session.signed")
+          note(message)
+        } else if token?.isSealed == true {
+          shown.insert("session.sealed")
+        }
         return .took(message.bytesConsumed)
       }
       guard let message = LDAPMessage.parse(bytes) else { return .incomplete }

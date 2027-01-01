@@ -34,7 +34,7 @@ swift Tools/VerifyReplacement.swift "$bin"
 
 ## Run
 
-Use Swift 6 and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline`, a public `LayerType.allBuiltIn` and byte-exact serialization for TLS, DTLS, QUIC, SIP, NetFlow, sFlow and Linux SLL2. The `coverage` and `decoders` commands also need SwiftPacket 0.9.0 or later. The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
+Use Swift 6.4, the version that this is tested with, and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline`, a public `LayerType.allBuiltIn` and byte-exact serialization for TLS, DTLS, QUIC, SIP, NetFlow, sFlow and Linux SLL2. The `coverage` and `decoders` commands also need SwiftPacket 0.9.0 or later. The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
 
 ```sh
 swift test

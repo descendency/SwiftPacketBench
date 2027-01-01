@@ -106,6 +106,15 @@ struct SSHSession {
   private var sessionID = [UInt8]()
   private var fields = [String: String]()
   private var channels = 0
+  /// The open channels by the number that the client uses for them, as the secrets show them.
+  private var opened = [Int: OpenChannel]()
+
+  private struct OpenChannel {
+    var name: String
+    /// Bytes from the client and from the server.
+    var bytes = [0, 0]
+    var file: FileDigest?
+  }
 
   static func write(_ options: SSHOptions, _ out: inout ConversationBuilder) throws {
     var session = SSHSession(options: options, out: out)
@@ -435,6 +444,21 @@ struct SSHSession {
         "ssh", request: options.clientVersion, response: options.serverVersion, .ok, fields: fields))
   }
 
+  /// Expects a record that only the secrets show.
+  private mutating func inside(
+    _ kind: String, _ request: String, _ response: String, _ outcome: ExpectedTransaction.Outcome = .ok,
+    _ fields: [String: String] = [:]
+  ) {
+    guard client?.sealer != nil, server?.sealer != nil else { return }
+    out.expectInside(ExpectedTransaction(kind, request: request, response: response, outcome, fields: fields))
+  }
+  private mutating func tried(_ method: String, _ response: String, key: [UInt8]? = nil) {
+    var fields = ["user": Self.user]
+    if let key { fields["key"] = "SHA256:" + Data(Fingerprint.sha256(key)).base64EncodedString().prefix { $0 != "=" } }
+    let isOK = ["success", "accepted", "partial success"].contains(response)
+    inside("ssh-auth", "\(method) \(Self.user)", response, isOK ? .ok : .error, fields)
+  }
+
   // MARK: Login
 
   private static let user = "bench"
@@ -447,9 +471,9 @@ struct SSHSession {
 
   private mutating func login(_ login: SSHOptions.Login) throws {
     let methods = "publickey,password,keyboard-interactive"
+    let key = [.publicKey, .partial, .publicKeyQuery, .hostBased].contains(login) ? text("ssh-ed25519") + vector32(out.rng.bytes(32)) : []
     func signed() -> [UInt8] {
-      let key = text("ssh-ed25519") + vector32(out.rng.bytes(32))
-      return request("publickey") + [1] + text("ssh-ed25519") + vector32(key)
+      request("publickey") + [1] + text("ssh-ed25519") + vector32(key)
         + vector32(signature(.ed25519, &out.rng))
     }
     switch login {
@@ -457,6 +481,7 @@ struct SSHSession {
       try send(false, request("none"))
       try fail(methods)
       note("auth.none", "auth.failure")
+      tried("none", "failure")
     case .banner:
       try send(true, [53] + text("Authorized use only.\r\n") + text(""))
       note("auth.banner")
@@ -464,18 +489,21 @@ struct SSHSession {
       try send(false, request("password") + [0] + text("correct horse"))
       try send(true, [52])
       note("auth.password", "auth.success")
+      tried("password", "success")
     case .passwordChange:
       try send(false, request("password") + [0] + text("old"))
       try send(true, [60] + text("Password expired. Choose a new one.") + text(""))
       try send(false, request("password") + [1] + text("old") + text("new"))
       try send(true, [52])
       note("auth.password", "auth.password-change", "auth.success")
+      tried("password", "password expired")
+      tried("password-change", "success")
     case .publicKey:
       try send(false, signed())
       try send(true, [52])
       note("auth.publickey", "auth.success")
+      tried("publickey", "success", key: key)
     case .publicKeyQuery:
-      let key = text("ssh-ed25519") + vector32(out.rng.bytes(32))
       try send(false, request("publickey") + [0] + text("ssh-ed25519") + vector32(key))
       try send(true, [60] + text("ssh-ed25519") + vector32(key))
       try send(
@@ -484,6 +512,8 @@ struct SSHSession {
           + vector32(signature(.ed25519, &out.rng)))
       try send(true, [52])
       note("auth.publickey", "auth.publickey-query", "auth.success")
+      tried("publickey-query", "accepted", key: key)
+      tried("publickey", "success", key: key)
     case .keyboard:
       try send(false, request("keyboard-interactive") + text("") + text(""))
       try send(true, [60] + text("Login") + text("") + text("") + number(2) + text("Password: ") + [0] + text("Code: ") + [1])
@@ -492,14 +522,15 @@ struct SSHSession {
       try send(false, [61] + number(0))
       try send(true, [52])
       note("auth.keyboard-interactive", "auth.success")
+      tried("keyboard-interactive", "success")
     case .hostBased:
-      let key = text("ssh-ed25519") + vector32(out.rng.bytes(32))
       try send(
         false,
         request("hostbased") + text("ssh-ed25519") + vector32(key) + text("client.example.test")
           + text(Self.user) + vector32(signature(.ed25519, &out.rng)))
       try send(true, [52])
       note("auth.hostbased", "auth.success")
+      tried("hostbased", "success", key: key)
     case .failure:
       try send(false, request("password") + [0] + text("guess \(out.number(1..<1000))"))
       // Servers answer wrong passwords slowly.
@@ -507,22 +538,27 @@ struct SSHSession {
       wantsPause = out.number(500_000..<2_500_000)
       try fail(methods)
       note("auth.password", "auth.failure")
+      tried("password", "failure")
     case .partial:
       try send(false, signed())
       try fail("password", partial: true)
       note("auth.publickey", "auth.partial-success")
+      tried("publickey", "partial success", key: key)
     }
   }
 
   // MARK: Channels
 
   /// Opens a channel and returns the numbers with which each side addresses the other.
-  private mutating func open(_ kind: String, _ extra: [UInt8] = [], fromServer: Bool = false) throws -> (
+  private mutating func open(
+    _ kind: String, _ extra: [UInt8] = [], to target: String? = nil, fromServer: Bool = false
+  ) throws -> (
     toServer: Int, toClient: Int
   ) {
     let mine = channels
     let theirs = channels + 3
     channels += 1
+    opened[mine] = OpenChannel(name: [kind, target].compactMap { $0 }.joined(separator: " "))
     let limits = number(2_097_152) + number(32768)
     try send(fromServer, [90] + text(kind) + number(fromServer ? theirs : mine) + limits + extra)
     try send(!fromServer, [91] + number(fromServer ? theirs : mine) + number(fromServer ? mine : theirs) + limits)
@@ -536,12 +572,17 @@ struct SSHSession {
     try send(false, [98] + number(channel.toServer) + text(kind) + [reply == nil ? 0 : 1] + extra)
     if let reply { try send(true, [reply ? 99 : 100] + number(channel.toClient)) }
     note("request.\(kind)")
+    if ["exec", "shell", "subsystem"].contains(kind) {
+      opened[channel.toClient]?.name += " \(kind)"
+      if !extra.isEmpty { opened[channel.toClient]?.name += " " + String(decoding: extra.dropFirst(4), as: UTF8.self) }
+    }
     if reply == false { note("channel.request-failure") }
   }
 
   private mutating func data(
     _ channel: (toServer: Int, toClient: Int), _ fromServer: Bool, _ bytes: [UInt8]
   ) throws {
+    opened[channel.toClient]?.bytes[fromServer ? 1 : 0] += bytes.count
     var place = 0
     while place < bytes.count {
       let size = min(32768, bytes.count - place)
@@ -557,7 +598,7 @@ struct SSHSession {
   }
 
   private mutating func close(
-    _ channel: (toServer: Int, toClient: Int), status: Int? = 0, killedBy name: String? = nil
+    _ channel: (toServer: Int, toClient: Int), status: Int? = 0, killedBy name: String? = nil, isRefused: Bool = false
   ) throws {
     let toClient = number(channel.toClient)
     if let name {
@@ -571,6 +612,11 @@ struct SSHSession {
     try send(true, [97] + toClient)
     try send(false, [97] + number(channel.toServer))
     note("channel.eof", "channel.close")
+    guard let record = opened.removeValue(forKey: channel.toClient) else { return }
+    var fields = ["orig_bytes": String(record.bytes[0]), "resp_bytes": String(record.bytes[1])]
+    fields["sent_file"] = record.file?.text(name: "file")
+    let response = name.map { "signal \($0)" } ?? status.map { "exit \($0)" } ?? (isRefused ? "refused" : "closed")
+    inside("ssh-channel", record.name, response, response == "exit 0" || response == "closed" ? .ok : .error, fields)
   }
 
   private func fill(_ byte: UInt8, _ count: Int) -> [UInt8] {
@@ -590,6 +636,7 @@ struct SSHSession {
       try ask(channel, "exec", text("missing-command"))
       try send(true, [95] + number(channel.toClient) + number(1) + text("sh: missing-command: not found\n"))
       note("channel.extended-data")
+      opened[channel.toClient]?.bytes[1] += 31
       try close(channel, status: 127)
     case .killed:
       let channel = try open("session")
@@ -615,6 +662,7 @@ struct SSHSession {
       try data(channel, true, fill(0x5a, max(1, out.downSize())))
       try ask(channel, "window-change", number(100) + number(30) + number(0) + number(0), reply: nil)
       try send(false, [94] + number(channel.toServer) + text("\u{4}"))
+      opened[channel.toClient]?.bytes[0] += 1
       note("shell.keystrokes")
       try close(channel)
     case .sftpRead, .sftpWrite, .sftpList:
@@ -627,6 +675,9 @@ struct SSHSession {
       try data(channel, false, Array("C0644 \(min(size, TLSSession.largestBody)) file\n".utf8))
       try data(channel, true, [0])
       try data(channel, false, fill(0x5a, size) + [0])
+      var file = FileDigest()
+      file.add(Content(fill(0x5a, size)))
+      opened[channel.toClient]?.file = file
       try data(channel, true, [0])
       try send(false, [96] + number(channel.toServer))
       note("transfer.scp")
@@ -639,15 +690,16 @@ struct SSHSession {
     case .subsystemRefused:
       let channel = try open("session")
       try ask(channel, "subsystem", text("netconf"), reply: false)
-      try close(channel, status: nil)
+      try close(channel, status: nil, isRefused: true)
     case .localForward:
       let channel = try open(
-        "direct-tcpip", text("db.example.test") + number(5432) + text("127.0.0.1") + number(50000))
+        "direct-tcpip", text("db.example.test") + number(5432) + text("127.0.0.1") + number(50000),
+        to: "db.example.test:5432")
       try data(channel, false, fill(0x31, max(1, out.upSize())))
       try data(channel, true, fill(0x32, max(1, out.downSize())))
       try close(channel, status: nil)
     case .streamForward:
-      let channel = try open("direct-streamlocal@openssh.com", text("/run/app.sock") + text("") + number(0))
+      let channel = try open("direct-streamlocal@openssh.com", text("/run/app.sock") + text("") + number(0), to: "/run/app.sock")
       try data(channel, false, Array("ping".utf8))
       try close(channel, status: nil)
     case .refusedForward:
@@ -657,18 +709,24 @@ struct SSHSession {
       try send(false, [90] + text("direct-tcpip") + number(mine) + number(2_097_152) + number(32768) + target)
       try send(true, [92] + number(mine) + number(2) + text("Connection refused") + text(""))
       note("channel.open-failure")
+      inside(
+        "ssh-channel", "direct-tcpip closed.example.test:25", "open failed: Connection refused", .error,
+        ["orig_bytes": "0", "resp_bytes": "0"])
     case .remoteForward:
       try send(false, [80] + text("tcpip-forward") + [1] + text("") + number(0))
       try send(true, [81] + number(40022))
       note("global.tcpip-forward", "global.success")
+      inside("ssh-forward", "tcpip-forward *:0", "port 40022")
       let channel = try open(
-        "forwarded-tcpip", text("") + number(40022) + text("198.51.100.7") + number(50100), fromServer: true)
+        "forwarded-tcpip", text("") + number(40022) + text("198.51.100.7") + number(50100), to: "*:40022",
+        fromServer: true)
       try data(channel, true, Array("hello".utf8))
       try data(channel, false, Array("reply".utf8))
       try close(channel, status: nil)
       try send(false, [80] + text("cancel-tcpip-forward") + [1] + text("") + number(40022))
       try send(true, [81])
       note("global.cancel-tcpip-forward")
+      inside("ssh-forward", "cancel-tcpip-forward *:40022", "OK")
     case .agent:
       let channel = try open("session")
       try ask(channel, "auth-agent-req@openssh.com")
@@ -725,14 +783,18 @@ struct SSHSession {
     try data(channel, false, packet(1, number(3)))
     try data(channel, true, packet(2, number(3) + text("posix-rename@openssh.com") + text("1")))
     var id = 0
-    func call(_ type: UInt8, _ body: [UInt8], _ answer: UInt8, _ result: [UInt8]) throws {
+    /// `record` is the operation, its answer, and whether that is a failure.
+    func call(
+      _ type: UInt8, _ body: [UInt8], _ answer: UInt8, _ result: [UInt8], _ record: (String, String, Bool)? = nil
+    ) throws {
       id += 1
       try data(channel, false, packet(type, number(id) + body))
       try data(channel, true, packet(answer, number(id) + result))
+      if let record { inside("sftp", record.0, record.1, record.2 ? .error : .ok) }
     }
     let done = number(0) + text("Success") + text("")
     let attributes = number(4) + number(0o100644)
-    try call(16, text("."), 104, number(1) + text("/home/bench") + text("/home/bench") + number(0))
+    try call(16, text("."), 104, number(1) + text("/home/bench") + text("/home/bench") + number(0), ("REALPATH .", "/home/bench", false))
     let handle = text("h1")
     if activity == .sftpList {
       try call(11, text("/home/bench"), 102, handle)
@@ -740,13 +802,14 @@ struct SSHSession {
       let list = names.flatMap { text($0) + text("-rw-r--r-- 1 bench bench 10 \($0)") + attributes }
       try call(12, handle, 104, number(names.count) + list)
       try call(12, handle, 101, number(1) + text("End of file") + text(""))
-      try call(4, handle, 101, done)
-      try call(17, text("missing"), 101, number(2) + text("No such file") + text(""))
+      try call(4, handle, 101, done, ("OPENDIR /home/bench", "OK", false))
+      try call(
+        17, text("missing"), 101, number(2) + text("No such file") + text(""), ("STAT missing", "No such file", true))
       note("sftp.list", "sftp.error")
     } else {
       let reads = activity == .sftpRead
       let size = min(max(1, reads ? out.downSize() : out.upSize()), TLSSession.largestBody)
-      if reads { try call(17, text("data.csv"), 105, attributes) }
+      if reads { try call(17, text("data.csv"), 105, attributes, ("STAT data.csv", "OK", false)) }
       try call(3, text("data.csv") + number(reads ? 1 : 0x1a) + number(0), 102, handle)
       var place = 0
       while place < size {
@@ -760,11 +823,14 @@ struct SSHSession {
         place += part
       }
       try call(4, handle, 101, done)
+      var digest = FileDigest()
+      digest.add(Content(fill(0x5a, size)))
+      inside("sftp", "OPEN data.csv", "OK", .ok, [reads ? "received_file" : "sent_file": digest.text(name: "data.csv")!])
       if reads { note("sftp.read") } else { note("sftp.write") }
       if !reads {
-        try call(18, text("data.csv") + text("old.csv"), 101, done)
-        try call(13, text("old.csv"), 101, done)
-        try call(14, text("folder") + number(0), 101, done)
+        try call(18, text("data.csv") + text("old.csv"), 101, done, ("RENAME data.csv old.csv", "OK", false))
+        try call(13, text("old.csv"), 101, done, ("REMOVE old.csv", "OK", false))
+        try call(14, text("folder") + number(0), 101, done, ("MKDIR folder", "OK", false))
         note("sftp.manage")
       }
     }

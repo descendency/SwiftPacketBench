@@ -115,9 +115,10 @@ struct SMTPModel: ProtocolModel {
     pause: UInt64 = 0
   ) {
     let size = out.upSize()
-    let message = kind.content(
+    let mail = kind.mail(
       from: envelope.from.isEmpty ? "mailer-daemon@example.test" : envelope.from, to: envelope.to[0],
       size: size, &out.rng)
+    let message = mail.content
     var options = envelope.mailOptions
     if envelope.stamped { options = " SIZE=\(message.count)" + options }
     var items: [(command: String, reply: String?)] = [
@@ -146,14 +147,14 @@ struct SMTPModel: ProtocolModel {
         out.answer(last ? envelope.result : "250 2.0.0 \(count) octets received")
         out.expect(
           "smtp", coded: last ? envelope.result : "250 2.0.0 \(count) octets received", to: command,
-          fields: fields)
+          fields: last ? fields.merging(mail.fields) { $1 } : fields)
       }
       out.cover("extension.chunking")
     } else {
       out.client(MailMessage.stuffed(message))
       out.answer(envelope.result)
       // The end of the message has no command of its own. SwiftFlow calls it DATA_END.
-      out.expect("smtp", coded: envelope.result, to: "DATA_END", fields: fields)
+      out.expect("smtp", coded: envelope.result, to: "DATA_END", fields: fields.merging(mail.fields) { $1 })
     }
     note(envelope.result, &out)
     out.cover(kind.behaviour)

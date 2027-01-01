@@ -135,6 +135,11 @@ def web_facts(stream, seen):
         seen.add("websocket")
 
 
+def socket_record(path):
+    """What a monitor should say of the WebSockets here, which all end well."""
+    return {"kind": "websocket", "request": path, "response": "close 1000 normal closure", "outcome": "ok"}
+
+
 def grpc_messages(data):
     count = 0
     while data:
@@ -211,6 +216,8 @@ class HTTP2:
         if code:
             result["response"] = code
         self.items.append(result)
+        if request.get(":protocol") == "websocket":
+            self.items.append(socket_record(request[":path"]))
         stream.told = True
 
     def frame(self, side, frame, body, head):
@@ -443,8 +450,8 @@ def check_http2(flow, log, secure):
         return seen | {"start.prior-knowledge"}, items
     _, item, turns = FlowSecrets.open_tls(turns, log)
     need(item["fields"].get("server_name"), "no server name")
-    seen, _ = HTTP2(True).run(join([(side, data) for side, _, data in turns]))
-    return seen | {"start.alpn"}, [item]
+    seen, items = HTTP2(True).run(join([(side, data) for side, _, data in turns]))
+    return seen | {"start.alpn"}, [item] + [dict(inner, inside=True) for inner in items]
 
 
 def join(turns):

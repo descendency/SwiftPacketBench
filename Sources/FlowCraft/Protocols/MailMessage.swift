@@ -42,9 +42,29 @@ enum MailMessage: String, CaseIterable {
   /// The largest attachment.
   static let limit = 1 << 24
 
-  func content(
-    from: String = "alice@example.test", to: String = "bob@example.net", size: Int,
-    _ rng: inout FixtureRandom
+  /// A message and the files that a monitor should find in it.
+  struct Mail {
+    var content: Content
+    /// `message_file` for the whole message, and `attachments` for the parts with a file name.
+    var fields: [String: String]
+    /// SwiftFlow hashes longer messages without reading them.
+    static let readLimit = 4 << 20
+  }
+
+  func mail(
+    from: String = "alice@example.test", to: String = "bob@example.net", size: Int, _ rng: inout FixtureRandom
+  ) -> Mail {
+    var attachment: String?
+    let content = content(from: from, to: to, size: size, &rng, &attachment)
+    var digest = FileDigest()
+    digest.add(content)
+    var fields = ["message_file": digest.text()!]
+    if content.count <= Mail.readLimit { fields["attachments"] = attachment }
+    return Mail(content: content, fields: fields)
+  }
+
+  private func content(
+    from: String, to: String, size: Int, _ rng: inout FixtureRandom, _ attachment: inout String?
   ) -> Content {
     let number = rng.next() % 1_000_000
     let mark = "=_part_\(number)"
@@ -74,10 +94,17 @@ enum MailMessage: String, CaseIterable {
       result.append("--\(mark)--\r\n")
       return result
     }
-    func binary(_ count: Int) -> Content {
+    func named(_ name: String, _ content: Content) {
+      var digest = FileDigest()
+      digest.add(content)
+      attachment = digest.text(name: name)
+    }
+    func binary(_ count: Int, name: String? = nil) -> Content {
       // 57 bytes fill one line of base64.
-      let row = Data(rng.bytes(57)).base64EncodedString() + "\r\n"
-      return Content(String(repeating: row, count: max(1, count / 57)))
+      let bytes = rng.bytes(57)
+      let rows = max(1, count / 57)
+      if let name { named(name, Content(Array(repeating: bytes, count: rows).flatMap { $0 })) }
+      return Content(String(repeating: Data(bytes).base64EncodedString() + "\r\n", count: rows))
     }
     let note = Content("See below.\r\n")
     var subject = "Status \(number)"
@@ -99,7 +126,7 @@ enum MailMessage: String, CaseIterable {
         "mixed", part("Content-Type: text/plain", body: note),
         part(
           "Content-Type: application/pdf; name=\"report.pdf\"", "Content-Transfer-Encoding: base64",
-          "Content-Disposition: attachment; filename=\"report.pdf\"", body: binary(min(size, Self.limit))))
+          "Content-Disposition: attachment; filename=\"report.pdf\"", body: binary(min(size, Self.limit), name: "report.pdf")))
     case .related:
       body = parts(
         "related",
@@ -144,6 +171,7 @@ enum MailMessage: String, CaseIterable {
       let armor =
         "-----BEGIN PGP SIGNATURE-----\r\n\r\n" + Data(rng.bytes(45)).base64EncodedString()
         + "\r\n=abcd\r\n-----END PGP SIGNATURE-----\r\n"
+      named("signature.asc", Content(armor))
       body = parts(
         "signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"",
         part("Content-Type: text/plain", body: text),
@@ -154,7 +182,7 @@ enum MailMessage: String, CaseIterable {
         part("Content-Type: text/plain", body: text),
         part(
           "Content-Type: application/pkcs7-signature; name=\"smime.p7s\"",
-          "Content-Transfer-Encoding: base64", body: binary(1500)))
+          "Content-Transfer-Encoding: base64", body: binary(1500, name: "smime.p7s")))
     case .dkim:
       fields.append("Content-Type: text/plain")
       body = text

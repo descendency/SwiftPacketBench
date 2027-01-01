@@ -15,6 +15,20 @@ import FlowSecrets
 from FlowSecrets import need
 
 
+def message_files(data):
+    """The files that a monitor should report for one message."""
+    def digest(content, *name):
+        return " ".join([hashlib.sha256(content).hexdigest(), str(len(content)), *name])
+    fields = {"message_file": digest(data)}
+    message = email.message_from_bytes(data, policy=email.policy.default)
+    files = [digest(part.get_payload(decode=True), part.get_filename())
+             for part in message.walk() if part.get_filename()]
+    # Longer messages are not read.
+    if files and len(data) <= 4 << 20:
+        fields["attachments"] = ", ".join(files)
+    return fields
+
+
 def message_facts(data, stuffed=False, international=False):
     """Parse one message and name its form."""
     seen = set()
@@ -119,9 +133,7 @@ class Talk:
         return head.decode()
 
     def report(self, request, response, outcome, fields=None):
-        if self.inner:
-            return
-        item = {"kind": self.kind, "request": request, "outcome": outcome}
+        item = {"kind": self.kind, "request": request, "outcome": outcome, "inside": self.inner}
         if response is not None:
             item["response"] = response
         if fields:
@@ -174,7 +186,7 @@ class SMTP(Talk):
             if not self.chunk:
                 self.mode = "command"
                 if self.last:
-                    self.complete()
+                    self.waiting[-1]["envelope"].update(self.complete())
             return True
         text = self.line(side)
         if text is None:
@@ -184,8 +196,8 @@ class SMTP(Talk):
         elif self.mode == "data":
             if text == ".":
                 self.mode = "command"
-                self.complete()
-                self.waiting.append({"line": "DATA_END", "envelope": dict(self.envelope)})
+                files = self.complete()
+                self.waiting.append({"line": "DATA_END", "envelope": {**self.envelope, **files}})
             else:
                 if text.startswith("."):
                     self.stuffed = True
@@ -243,12 +255,14 @@ class SMTP(Talk):
         if self.size is not None:
             need(self.size == len(self.message), "a wrong SIZE")
         self.seen |= message_facts(self.message, self.stuffed, self.international)
+        files = message_files(self.message)
         self.message, self.stuffed = b"", False
         self.messages += 1
         if self.messages > 1:
             self.seen.add("session.several-messages")
         if "," in self.envelope["rcptto"]:
             self.seen.add("recipient.several")
+        return files
 
     def shown(self, command):
         words = command["line"].split(" ", 2)
@@ -394,6 +408,7 @@ class POP3(Talk):
             data = "".join(line + "\r\n" for line in plain).encode()
             need(self.sizes.get(words[1], len(data)) == len(data), "a wrong message size")
             self.seen |= message_facts(data, stuffed)
+            self.items[-1]["fields"] = message_files(data)
         elif words[0] == "LIST":
             self.sizes = {number: int(size) for number, size in map(str.split, lines)}
         elif words[0] == "AUTH":
@@ -499,7 +514,9 @@ class IMAP(Talk):
         result = rest.split()[0]
         need(result in ("OK", "NO", "BAD"), "a bad result")
         self.seen.add(f"result.{result}")
-        self.report(self.shown(command), rest, "ok" if result == "OK" else "error")
+        if command["line"].startswith("APPEND") and command["literals"]:
+            command["files"] = message_files(command["literals"][0])
+        self.report(self.shown(command), rest, "ok" if result == "OK" else "error", command.get("files"))
         words = command["line"].split()
         if words[0] == "AUTHENTICATE" and result == "OK":
             self.seen.add(f"auth.{words[1]}")
@@ -534,6 +551,7 @@ class IMAP(Talk):
                     self.seen.add(name)
             if "BODY[] {" in rest:
                 self.seen |= message_facts(literals[0])
+                self.waiting[0]["files"] = message_files(literals[0])
 
 
 class FTP(Talk):
@@ -643,7 +661,7 @@ class FTP(Talk):
         self.rest = False
         command["transfer"] = {
             "host": host, "port": port, "mode": mode, "verb": verb, "protected": self.protected,
-            "start": self.now}
+            "name": name if verb in ("RETR", "STOR", "APPE") else self.shown(command), "start": self.now}
         self.transfers.append(command["transfer"])
         self.seen.add(f"data.{mode}")
         if self.protected:
@@ -673,9 +691,27 @@ def check_data(flow, log):
     if segments and segments[0][2][0] == 0x16:
         _, item, turns = FlowSecrets.open_tls(segments, log)
         flow.content = [(side, data) for side, _, data in turns]
-        return [item]
+        file = transfer_record(flow)
+        # The control connection is encrypted too, and only the secrets tell what this one is for.
+        return [item, dict(file, inside=True)]
     flow.content = [(side, data) for side, _, data in segments]
-    return []
+    return [transfer_record(flow)]
+
+
+def transfer_record(flow):
+    """The file of a data connection. Its name is that of the truth, which check_transfers compares
+    with the command."""
+    records = flow.truth.get("decrypted") or flow.truth["transactions"]
+    named = [item for item in records if item["kind"] == "ftp-data"]
+    need(len(named) == 1, "no record of a data connection")
+    text = b"".join(data for _, data in flow.content)
+    fields = {"arg": named[0]["fields"]["arg"]} if "arg" in named[0].get("fields", {}) else {}
+    flow.file_name = named[0]["request"]
+    if text:
+        side = "received_file" if flow.content[0][0] else "sent_file"
+        fields[side] = " ".join([hashlib.sha256(text).hexdigest(), str(len(text)), *fields.values()])
+    return {"kind": "ftp-data", "request": flow.file_name, "response": f"{len(text)} bytes", "outcome": "ok",
+            **({"fields": fields} if fields else {})}
 
 
 def check_transfers(flows):
@@ -700,6 +736,7 @@ def check_transfers(flows):
             need(passive or item.truth["clientPort"] == 20, "an active connection from another port")
             sides = {side for side, _ in item.content}
             upload = transfer["verb"] in ("STOR", "STOU", "APPE")
+            need(item.file_name == transfer["name"], "a file of another name")
             need(sides <= {int(passive != upload)}, "data in the wrong direction")
             text = b"".join(data for _, data in item.content)
             if transfer["verb"] == "LIST":

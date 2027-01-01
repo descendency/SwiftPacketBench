@@ -428,7 +428,7 @@ extension FlowScript.Connection {
       result.messages = try (messages ?? []).map { try $0.message() }
     }
     if let ending { result.ending = ending }
-    if let transactions { result.transactions = transactions }
+    if let transactions { (result.transactions, result.decrypted) = (transactions, transactions) }
     if !result.ending.connects {
       guard messages == nil && cases == nil else { throw failure("This ending carries no messages") }
     }

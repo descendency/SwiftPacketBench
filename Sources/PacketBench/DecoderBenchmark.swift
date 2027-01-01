@@ -413,6 +413,7 @@ struct DecoderBenchmark {
           return { bytes, fromServer in
             for packet in connection.receive(bytes, fromServer: fromServer) {
               tally.messages += packet.frames.count
+              if packet.handshakeMessages.contains(where: \.refusesEarlyData) { web = HTTP3Connection() }
               // DNS has no frames of its own.
               if connection.applicationProtocol == "doq" { continue }
               for part in packet.streams {
@@ -504,5 +505,13 @@ extension DecodeCoverage.Flow {
       }
     }
     return copy
+  }
+}
+
+extension TLSHandshakeMessage {
+  /// Whether a server of QUIC does not take early data. There may have been none.
+  var refusesEarlyData: Bool {
+    guard case .encryptedExtensions(let list) = self else { return false }
+    return !list.contains { $0.type == 42 }
   }
 }

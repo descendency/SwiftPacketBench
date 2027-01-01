@@ -3,9 +3,9 @@
 
 Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
-Runs `swiftbeat logs` on example captures and checks conn.log, http.log, dns.log, ssl.log, x509.log,
-ssh.log, quic.log and the logs with a line for each command field by field. In
-weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
+Runs `swiftbeat logs` on example captures, with and without the keys of their encrypted connections,
+and checks conn.log, http.log, dns.log, ssl.log, x509.log, ssh.log, quic.log and the logs with a line
+for each command field by field. files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
 entry. The EVE file must have the same records as these logs.
 Differences are grouped by kind, and give exit status 1.
 """
@@ -27,7 +27,11 @@ STATES = {
 COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
-    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs")}
+    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp")} | {
+    f"{first}-{second}": f"{first}_{second}"
+    for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
+# The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
+FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP")
 LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", *COMMANDS.values())
 TACACS_SECRET = "bench-secret"
 
@@ -72,7 +76,7 @@ def joined(total):
     return total.get("laterFragments", 0)
 
 
-def check_connection(flow, row, differences):
+def check_connection(flow, records, has_keys, row, differences):
     udp = flow["transport"] == "udp"
     state = ("SF" if flow["fromServer"]["packets"] else "S0") if udp else STATES[flow["ending"]]
     end = flow.get("closeMicrosecond", flow["lastMicrosecond"])
@@ -100,8 +104,13 @@ def check_connection(flow, row, differences):
     if missing(flow):
         return
     # The last protocol names the service, such as TLS after STARTTLS.
-    kinds = [item["kind"] for item in flow["transactions"]]
+    kinds = [item["kind"] for item in records]
     service = "ssl" if "tls" in kinds else kinds[-1] if kinds else None
+    # With keys it is what is inside, if anything is.
+    inner = [kind for kind in kinds if kind not in ("tls", "quic") and not kind.startswith(("ssh-", "sftp"))]
+    if has_keys and "tls" in kinds and inner:
+        # A data connection of FTP can close before its command names it.
+        service = "ssl" if inner[-1] == "ftp-data" else inner[-1]
     if service and row.get("service") != service:
         differences.add("conn.log service", flow, service, row.get("service"))
 
@@ -131,13 +140,22 @@ def check_rows(log, flow, expected, found, differences):
         differences.add(f"{log}.log extra record", flow, None, row)
 
 
-def expected_rows(flow):
+def expected_rows(flow, records):
     """The rows of every log that a flow must give, by log."""
     rows = collections.defaultdict(list)
-    for item in flow["transactions"]:
-        kind, values = item["kind"], item.get("fields") or {}
+    for item in records:
+        kind, values = item["kind"], dict(item.get("fields") or {})
+        for name in ("sent_file", "received_file", "message_file", "attachments"):
+            for text in filter(None, values.pop(name, "").split(", ")):
+                sha256, size, *rest = text.split(" ", 2)
+                row = {"sha256": sha256, "total_bytes": int(size), "filename": rest[0] if rest else None}
+                if name in ("sent_file", "received_file"):
+                    row["is_orig"] = name == "sent_file"
+                rows["files"].append(row)
+        values.pop("orig_bytes", None)
+        values.pop("resp_bytes", None)
         request, response = item.get("request") or "", item.get("response") or ""
-        if kind in ("http", "http2"):
+        if kind in ("http", "http2", "http3"):
             method, _, uri = request.partition(" ")
             row = {"method": method, "uri": uri or None, "status_code": int(response.split()[0]) if response else None}
             rows["http"].append(row | {name: values[name] for name in ("host", "user_agent") if name in values})
@@ -153,6 +171,8 @@ def expected_rows(flow):
             if "certificate" in values:
                 rows["x509"].append({f"certificate.{name}": values[name] for name in ("subject", "issuer")})
         elif kind in ("ssh", "quic"):
+            if "certificate" in values:
+                rows["x509"].append({f"certificate.{name}": values[name] for name in ("subject", "issuer")})
             rows[kind].append({name: values.get(name) for name in LOGGED[kind]} if values else {})
         elif kind in COMMANDS:
             row = {name: item.get(name) for name in ("request", "response", "outcome")}
@@ -222,7 +242,7 @@ def check_eve(events, logs, differences):
             differences.add(f"eve.json {kind} has another record", whole, None, text)
 
 
-def compare(truth, folder):
+def compare(truth, folder, has_keys):
     flows = read(truth)
     differences = Differences()
     logs = {name: read(folder / f"{name}.log") for name in ("conn", *LOGS, "files", "weird")}
@@ -234,6 +254,10 @@ def compare(truth, folder):
     for name in LOGS:
         for row in logs[name]:
             records[name, row["uid"]].append(row)
+    files = collections.defaultdict(list)
+    for row in logs["files"]:
+        if row["source"] in FILE_SOURCES:
+            files[row["conn_uid"]].append(row)
     weird = collections.defaultdict(list)
     for row in logs["weird"]:
         weird[row.get("uid")].append(row)
@@ -245,21 +269,26 @@ def compare(truth, folder):
             differences.add("conn.log missing record", flow, name, None)
             continue
         row = connections[name].pop(0)
-        mine = {log: records.pop((log, row["uid"]), []) for log in LOGS}
+        uid = row["uid"]
+        mine = {log: records.pop((log, uid), []) for log in LOGS}
         # Only the author of an edit can say what a monitor should report, so show it.
         if flow["edited"]:
             edited[flow["name"]] = {
                 field: row.get(field)
                 for field in ("conn_state", "orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts")}
             continue
-        check_connection(flow, row, differences)
+        wanted = flow.get("decrypted") or flow["transactions"] if has_keys else flow["transactions"]
+        check_connection(flow, wanted, has_keys, row, differences)
         # Scans and flows without a protocol have filler where a monitor expects a message.
         if flow.get("protocol") and not flow.get("incident"):
             check_weird(flow, weird.pop(row["uid"], []), differences)
         # Bytes that the capture lacks may hide or cut any message.
         if missing(flow):
             continue
-        wanted = expected_rows(flow)
+        wanted = expected_rows(flow, wanted)
+        for row in mine["ssh_auth"]:
+            for name in ("user", "key"):
+                row[name] = row.get("details", {}).get(name, [None])[0]
         for row in mine["dns"]:
             row["answers"] = len(row.get("answers") or [])
         # The truth has the first certificate of a chain, but not the others.
@@ -267,12 +296,55 @@ def compare(truth, folder):
         mine["x509"] = [row for row in mine["x509"] if row["certificate.subject"] in leaves]
         for log in LOGS:
             check_rows(log, flow, wanted[log], mine[log], differences)
+        check_rows("files", flow, wanted["files"], files.pop(uid, []), differences)
     unmatched = {"name": "none", "id": "-"}
     for row in (row for rows in connections.values() for row in rows):
         differences.add("conn.log extra record", unmatched, None, row)
     for (log, _), rows in records.items():
         differences.add(f"{log}.log without a connection", unmatched, None, rows[0])
     return flows, logs, edited, differences
+
+
+def check_exports(options, path, folder):
+    """Compare netflow.log with what a router or probe sent, and return the number of records."""
+    settings = json.loads(path.read_text())
+    capture, truth = folder / f"{path.stem}.pcap", folder / f"{path.stem}.jsonl"
+    subprocess.run(
+        [options.bench, "flows", "--profile", path.parent / "flows-office.json", "--count", "1500",
+         "--exporter", path, "--export", capture, "--export-truth", truth, folder / f"{path.stem}-in.pcap"],
+        check=True, stdout=subprocess.DEVNULL)
+    logs = folder / path.stem
+    subprocess.run([options.swiftbeat, "logs", "-r", capture, "--log-dir", logs, "--json"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def flags(value, proto):
+        return "".join(letter for bit, letter in enumerate("FSRPAUEC") if value >> bit & 1) if proto == 6 else None
+
+    reasons = (None, "idle", "active", "end", "forced", "resources")
+    wanted = [item for item in read(truth) if not item.get("lost") and not item.get("unread")]
+    found = read(logs / "netflow.log")
+    if len(wanted) != len(found):
+        return f"{len(found)} records instead of {len(wanted)}"
+    for item, row in zip(wanted, found):
+        proto, reverse = item["protocol"], item.get("reverse") or {}
+        expected = {
+            "id.orig_h": item["source"], "id.orig_p": item["sourcePort"], "id.resp_h": item["destination"],
+            "id.resp_p": item["destinationPort"], "proto": {1: "icmp", 6: "tcp", 17: "udp", 58: "icmp"}.get(proto),
+            "orig_pkts": item["packets"], "orig_ip_bytes": item["octets"], "orig_flags": flags(item["tcpFlags"], proto),
+            "resp_pkts": reverse.get("packets"), "resp_ip_bytes": reverse.get("octets"),
+            "resp_flags": flags(reverse["tcpFlags"], proto) if reverse else None, "tos": item["tos"],
+            "end_reason": reasons[item["endReason"]], "application": item.get("application")}
+        if settings["format"] == "netflow9":
+            for name in ("orig_ip_bytes", "orig_pkts"):
+                expected[name] %= 1 << 32
+        for name, value in expected.items():
+            if row.get(name) != value:
+                return f"{name} is {row.get(name)}, expected {value} in {item}"
+        # NetFlow 9 gives the time of its clock in whole seconds.
+        limit = 1 if settings["format"] == "netflow9" else 0.002
+        for name, field in (("start", "firstMillisecond"), ("end", "lastMillisecond")):
+            if abs(row[name] - item[field] / 1000) > limit:
+                return f"{name} is {row[name]}, expected {item[field]}"
+    return len(found)
 
 
 def main():
@@ -305,25 +377,42 @@ def main():
         subprocess.run(
             [options.bench, "flows", *inputs, "--seed", options.seed, "--truth", truth, capture],
             check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(
-            [options.swiftbeat, "logs", "-r", capture, "--tacacs-secret-file", pathlib.Path(name) / "secret", "--log-dir", folder, "--json", "--eve", folder / "eve.json"],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        keys = folder / "keys.txt"
+        with keys.open("w") as file:
+            for flow in read(truth):
+                file.writelines(line + "\n" for line in flow.get("keyLog") or [])
+            file.write(f"TACACS_SECRET {TACACS_SECRET}\n")
+        for part, secrets in (("plain", ["--tacacs-secret-file", pathlib.Path(name) / "secret"]),
+                              ("keys", ["--key-log", keys])):
+            logs = folder / part
+            subprocess.run(
+                [options.swiftbeat, "logs", "-r", capture, *secrets, "--log-dir", logs, "--json",
+                 "--eve", logs / "eve.json"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         capture.unlink()
         return run, folder, truth
 
     with tempfile.TemporaryDirectory() as name, concurrent.futures.ThreadPoolExecutor(3) as pool:
         (pathlib.Path(name) / "secret").write_text(TACACS_SECRET)
         for run, folder, truth in pool.map(produce, runs.items()):
-            flows, logs, edited, differences = compare(truth, folder)
-            totals = ", ".join(f"{len(rows)} {log}" for log, rows in logs.items() if rows)
-            print(f"{run}: {len(flows)} flows against {totals} records, and {differences.fields} fields of transactions")
-            for flow, row in edited.items():
-                print(f"  edited {flow}: {row}")
-            for kind, (count, example) in differences.kinds.items():
-                failed = True
-                print(f"  DIFFERENT {kind}: {count}, such as {example[:300]}")
-            if not differences.kinds:
-                print("  every record matches")
+            for part in ("plain", "keys"):
+                flows, logs, edited, differences = compare(truth, folder / part, part == "keys")
+                totals = ", ".join(f"{len(rows)} {log}" for log, rows in logs.items() if rows)
+                print(f"{run}{' with keys' if part == 'keys' else ''}: {len(flows)} flows against {totals} records, "
+                      f"and {differences.fields} fields of transactions")
+                for flow, row in edited.items():
+                    print(f"  edited {flow}: {row}")
+                for kind, (count, example) in differences.kinds.items():
+                    failed = True
+                    print(f"  DIFFERENT {kind}: {count}, such as {example[:300]}")
+                if not differences.kinds:
+                    print("  every record matches")
+        for path in sorted(root.glob("export-*.json")):
+            if json.loads(path.read_text()).get("container") == "messages":
+                continue  # A file of messages is no capture.
+            result = check_exports(options, path, pathlib.Path(name))
+            failed |= isinstance(result, str)
+            print(f"{path.stem}: {result if isinstance(result, str) else f'all {result} records match'}")
     sys.exit(failed)
 
 
