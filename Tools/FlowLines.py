@@ -641,7 +641,7 @@ class FTP(Talk):
         self.rest = False
         command["transfer"] = {
             "host": host, "port": port, "mode": mode, "verb": verb, "protected": self.protected,
-            "start": self.now}
+            "name": name if verb in ("RETR", "STOR", "APPE") else self.shown(command), "start": self.now}
         self.transfers.append(command["transfer"])
         self.seen.add(f"data.{mode}")
         if self.protected:
@@ -671,9 +671,27 @@ def check_data(flow, log):
     if segments and segments[0][2][0] == 0x16:
         _, item, turns = FlowSecrets.open_tls(segments, log)
         flow.content = [(side, data) for side, _, data in turns]
-        return [item]
+        file = transfer_record(flow)
+        # The control connection is encrypted too, and only the secrets tell what this one is for.
+        return [item, dict(file, inside=True)]
     flow.content = [(side, data) for side, _, data in segments]
-    return []
+    return [transfer_record(flow)]
+
+
+def transfer_record(flow):
+    """The file of a data connection. Its name is that of the truth, which check_transfers compares
+    with the command."""
+    records = flow.truth.get("decrypted") or flow.truth["transactions"]
+    named = [item for item in records if item["kind"] == "ftp-data"]
+    need(len(named) == 1, "no record of a data connection")
+    text = b"".join(data for _, data in flow.content)
+    fields = {"arg": named[0]["fields"]["arg"]} if "arg" in named[0].get("fields", {}) else {}
+    flow.file_name = named[0]["request"]
+    if text:
+        side = "received_file" if flow.content[0][0] else "sent_file"
+        fields[side] = " ".join([hashlib.sha256(text).hexdigest(), str(len(text)), *fields.values()])
+    return {"kind": "ftp-data", "request": flow.file_name, "response": f"{len(text)} bytes", "outcome": "ok",
+            **({"fields": fields} if fields else {})}
 
 
 def check_transfers(flows):
@@ -698,6 +716,7 @@ def check_transfers(flows):
             need(passive or item.truth["clientPort"] == 20, "an active connection from another port")
             sides = {side for side, _ in item.content}
             upload = transfer["verb"] in ("STOR", "STOU", "APPE")
+            need(item.file_name == transfer["name"], "a file of another name")
             need(sides <= {int(passive != upload)}, "data in the wrong direction")
             text = b"".join(data for _, data in item.content)
             if transfer["verb"] == "LIST":

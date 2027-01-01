@@ -268,7 +268,7 @@ final class Verifier: @unchecked Sendable {
   ]
 
   /// The types whose truth records name every file.
-  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp"]
+  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data"]
   private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
     found.files.first { $0.fromClient == fromClient }.map {
       ([$0.sha256, "\($0.totalBytes)"] + [$0.name].compactMap { $0 }).joined(separator: " ")
