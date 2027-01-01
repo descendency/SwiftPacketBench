@@ -388,7 +388,7 @@ In `weird.log`, each gap must belong to a connection that lost bytes, and valid 
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.42. With that, all records of about 40,000 flows match for each of three seeds, and there are no known gaps.
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.42. With that, all records of about 40,000 flows match for each of three seeds, and there are no known gaps. For HTTP/1.1, DNS, Redis, IMAP, POP3 and the eight newest logs, the expected records hold only the request, the response and the outcome, so other columns are not compared.
 
 ## Limits
 
@@ -446,4 +446,10 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 40 | Speed of every protocol decoder, and faster SIP and mail text | Done |
 | 41 | Faster decryption of QUIC, TLS and SSH, and faster reading of large captures | Done |
 | 42 | Records and logs in SwiftFlow and SwiftBeat for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP and compressed MySQL | Done |
-| 43 | Live capture, and measurements on Linux | Proposed |
+| 43 | Share of the generated behaviours that SwiftFlow reports, and more expected details | Next |
+| 44 | Every protocol inside TLS, and HTTP/3 inside QUIC, when keys are given | Planned |
+| 45 | Decrypted SMB and SSH, and sealed LDAP | Planned |
+| 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Planned |
+| 47 | NetFlow and IPFIX as flow records in SwiftFlow | Planned |
+| 48 | Remaining gaps, such as DHCP across parallel workers | Planned |
+| 49 | Live capture, and measurements on Linux | Planned |
