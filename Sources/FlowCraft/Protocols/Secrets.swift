@@ -127,3 +127,29 @@ enum PublicKey {
 
 /// Big-endian bytes.
 func be<T: FixedWidthInteger>(_ value: T) -> [UInt8] { withUnsafeBytes(of: value.bigEndian, Array.init) }
+
+/// The hash and the size of a file, as a monitor should report it.
+struct FileDigest: Sendable {
+  private var hash = SHA256()
+  private(set) var count = 0
+
+  mutating func add(_ content: Content) {
+    for part in content.parts {
+      switch part {
+      case .bytes(let bytes): hash.update(data: bytes)
+      case .fill(let byte, let count):
+        let block = [UInt8](repeating: byte, count: min(count, 1 << 16))
+        var left = count
+        while left > 0 {
+          hash.update(data: block[..<min(left, block.count)])
+          left -= block.count
+        }
+      }
+    }
+    count += content.count
+  }
+  func text(name: String? = nil) -> String? {
+    guard count > 0 else { return nil }
+    return ([hex(Array(hash.finalize())), "\(count)"] + [name].compactMap { $0 }).joined(separator: " ")
+  }
+}

@@ -36,6 +36,8 @@ enum CoverageRules {
     "pop3": ["content.text", "content.alternative"],
     "imap": ["content.text", "content.alternative", "fetch.flags", "session.timeout"],
     "dns": ["type", "signed.answer", "answer.several"], "ftp": ["data.extended-active"], "tls": ["certificate.client"],
+    "smb": ["create.directory", "create.new", "create.open", "info.disposition"],
+    "ldap": ["session.dropped", "filter.equality", "filter.substrings", "bind", "search.attributes"],
     "quic": ["application.h3", "close.idle", "h3.MAX_PUSH_ID", "setting.unknown", "stream.push"],
   ]
 
@@ -237,16 +239,42 @@ enum CoverageRules {
       "type.image": .test { $0.texts(.request).contains { $0.hasPrefix("TYPE I") } },
     ],
     "smb": [
-      "command": field(.smbCommand), "dialect": field(.smbDialect), "status": field(.smbStatus),
+      "command": field(.smbCommand), "command.CANCEL": detail("smb.command"),
+      "dialect": field(.smbDialect, ["2.0.2": "0x0202", "2.1": "0x0210", "3.0": "0x0300", "3.0.2": "0x0302", "3.1.1": "0x0311"]),
+      "status": field(.smbStatus), "status.0x00000103": detail("async", ["0x00000103": "pending"]),
       "compound": .left(.encoding), "read": .left(.sequence), "write": .left(.sequence),
-      "session.dropped": .left(.sequence), "session.several-users": .left(.sequence),
+      "negotiate.smb1": detail("smb.negotiate"), "session.dropped": .left(.sequence), "session.several-users": .left(.sequence),
+      "session.logoff": command { $0 == "LOGOFF" }, "session.reauthenticated": detail("login", ["reauthenticated": "again"]),
+      "login.failed": .record { $1.query?.hasPrefix("SESSION_SETUP") == true && $1.status == .error },
+      "oplock.break": detail("smb.oplock"), "ioctl.reparse-point": detail("ioctl", ["reparse-point": "set-reparse-point"]),
     ],
     "ldap": [
-      "operation": request(), "code": field(.ldapResultCode), "session.dropped": status(.unanswered),
-      "session.interleaved": .left(.sequence),
+      "operation": .valueTest { value, view in
+        let name = value.uppercased().replacing("-", with: "_")
+        return view.records.contains { $0.bufferText(.ldapOperation) == name || ($0.query == "STARTTLS 1.3.6.1.4.1.1466.20037" && name == "EXTENDED") }
+          || view.texts(.detail("ldap.operation")).contains(name) || (name == "INTERMEDIATE" && view.has(detail: "intermediate"))
+      },
+      "code": .valueTest { value, view in
+        view.records.contains { $0.bufferText(.ldapResultCode) == value } || view.texts(.detail("ldap.noticeCode")).contains(value)
+      },
+      "bind": detail("auth"), "session.dropped": status(.unanswered), "session.interleaved": .left(.sequence),
+      "filter": .valueTest { value, view in
+        let marks = [
+          "and": "(&", "or": "(|", "not": "(!", "present": "=*)", "greater": ">=", "less": "<=", "approximate": "~=",
+          "extensible": ":=", "equality": "=", "substrings": "*",
+        ]
+        return view.texts(.detail("filter")).contains { $0.contains(marks[value] ?? "?") }
+      },
+      "modify": .word([.detail("change")]), "extended": detail("extended"), "result.reference": .test { $0.has(detail: "reference") },
+      "search.attributes": .test { $0.has(detail: "attribute") }, "search.size-limit": .test { $0.has(detail: "sizeLimit") },
+      "search.time-limit": .test { $0.has(detail: "timeLimit") }, "search.types-only": detail("search"),
+      "session.disconnection-notice": detail("ldap.notice", ["disconnection-notice": "notice-of-disconnection"]),
+      "session.sealed": detail("ldap.protection"), "session.signed": detail("ldap.protection"),
+      "session.starttls": .record { $1.query?.hasPrefix("STARTTLS") == true && $1.status == .ok },
     ],
     "kerberos": [
-      "message": .word([.request, .response]), "error": field(.krbErrorCode), "etype": field(.krbCipher),
+      "message": .word([.request, .response]), "message.KRB-ERROR": .record { $1.response?.hasPrefix("KRB-ERROR") == true },
+      "error": field(.krbErrorCode), "etype": detail("etype"), "address": .test { $0.has(detail: "address") },
       "stream.dropped": status(.unanswered), "stream.reuse": .left(.sequence), "datagram": .left(.sequence),
     ],
     "tacacs": [

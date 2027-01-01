@@ -218,6 +218,12 @@ final class Verifier: @unchecked Sendable {
             report("\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is \(seen), expected none")
           }
         }
+        for (name, fromClient) in [("sent_file", true), ("received_file", false)]
+        where Self.namesFiles.contains(item.kind) && item.fields?[name] == nil {
+          if let file = twin.files.first(where: { $0.fromClient == fromClient }) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has the file \(file), expected none")
+          }
+        }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       if let extra = left.first {
@@ -254,10 +260,20 @@ final class Verifier: @unchecked Sendable {
     ],
   ]
 
+  /// The types whose truth records name every file.
+  private static let namesFiles: Set<String> = ["smb"]
+  private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
+    found.files.first { $0.fromClient == fromClient }.map {
+      ([$0.sha256, "\($0.totalBytes)"] + [$0.name].compactMap { $0 }).joined(separator: " ")
+    }
+  }
+
   /// SwiftFlow's value for a field in the truth file, whose names follow Zeek.
   private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
     if let field = details[found.type]?[name] { return found.bufferText(field) }
     return switch name {
+    case "sent_file": file(true, of: found)
+    case "received_file": file(false, of: found)
     case "server_name": found.bufferText(.tlsSni)
     case "version": found.bufferText(.tlsVersion)
     case "cipher": found.bufferText(found.type == "krb5" ? .krbCipher : .tlsCipher)

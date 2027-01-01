@@ -312,6 +312,7 @@ class Directory:
         self.seen, self.items = set(), []
         self.waiting = {}
         self.user = None
+        self.signed = None
         self.sealed = self.inside = self.upgraded = False
         self.last = 0
         self.scram = []
@@ -330,7 +331,7 @@ class Directory:
             buffers[side] += data
             while True:
                 data = buffers[side]
-                if self.sealed:
+                if self.sealed or self.signed:
                     size = 4 + struct.unpack("!I", data[:4])[0] if len(data) >= 4 else None
                 else:
                     size = frame_size(data)
@@ -341,6 +342,14 @@ class Directory:
                     # A wrap token of RFC 4121 with sealing.
                     need(data[4:6] == b"\5\4" and data[6] & 2 and (data[6] & 1) == side, "a bad seal")
                     self.seen.add("session.sealed")
+                elif self.signed:
+                    # A wrap token without sealing. A checksum of twelve bytes follows the message.
+                    need(data[4:12] == bytes((5, 4, side, 0xFF, 0, 12, 0, 0)), "a bad signature")
+                    need(int.from_bytes(data[12:20], "big") == self.signed[side], "a lost signed message")
+                    self.signed[side] += 1
+                    self.seen.add("session.signed")
+                    need(frame_size(data[20:size]) == size - 32, "a bad signed message")
+                    self.message(side, data[20:size - 12])
                 else:
                     self.message(side, data[:size])
             if self.upgraded:
@@ -446,7 +455,9 @@ class Directory:
         if mechanism == b"SCRAM-SHA-1":
             self.scram.append(token)
         if token[:2] == b"\5\4":
-            need(token[2] == 0 and token[16:20] == b"\1\0\0\0" and len(token) == 32, "a bad choice of layers")
+            need(token[2] == 0 and token[16:20] == b"\1\0\0\0" or token[16] in (7, 2) and token[17:20] == b"\0\xff\xff", "a bad choice of layers")
+            need(len(token) == 32, "a bad choice of layers")
+            self.layer = token[16]
         if mechanism == b"GSS-SPNEGO":
             kind, ticket = read_offer(token)
             need(kind == "kerberos" and read_request(ticket).startswith("ldap/"), "no ticket")
@@ -496,6 +507,8 @@ class Directory:
                 self.scram.append(parts[3][1])
                 if code == 0:
                     check_scram(*self.scram)
+            if code == 0 and asked["behaviour"] == "bind.GSSAPI" and self.layer == 2:
+                self.signed = [0, 0]
             self.sealed = code == 0 and asked["behaviour"] == "bind.GSS-SPNEGO"
         if user:
             fields["user"] = user
@@ -596,6 +609,8 @@ class Share:
         self.users = {}
         self.trees = {}
         self.files = set()
+        self.moved = {}
+        self.opened = None
         self.challenge = None
         self.old = False
         self.logins = []
@@ -968,15 +983,39 @@ class Share:
                       dialect=f"0x{self.dialect:04x}")
         if share:
             fields["share"] = share
-        if not sealed:
-            text = f"{'ERR' if failed else 'OK'} (0x{status:08x})"
-            self.items.append(item("smb", asked["text"], text, "error" if failed else "ok", fields))
+        if asked.get("file"):
+            fields.update(self.move(name, asked, body, failed))
+        elif command == 5 and not failed:
+            self.opened = body[64:80]
+            self.moved[self.opened] = [asked["detail"] or "", b"", b""]
+        text = f"{'ERR' if failed else 'OK'} (0x{status:08x})"
+        self.items.append(dict(item("smb", asked["text"], text, "error" if failed else "ok", fields), inside=sealed))
         if command == 4:
             del self.trees[session, tree]
         if command == 2:
             self.seen.add("session.logoff")
             self.ended.add(session)
             self.users.pop(session, None)
+
+    def move(self, name, asked, body, failed):
+        """Collect the contents of a file. Return its hashes at its end."""
+        key = self.opened if asked["file"] == ANY else asked["file"]
+        if key not in self.moved:
+            return {}
+        parts = self.moved[key]
+        if name == "READ" and not failed and parts[1] is not None and asked["offset"] == len(parts[1]):
+            parts[1] += body[16:]
+        elif name == "WRITE":
+            if failed or parts[2] is None or asked["offset"] != len(parts[2]):
+                parts[2] = None
+            else:
+                parts[2] += asked["body"][48:]
+        elif name == "CLOSE" and not failed:
+            del self.moved[key]
+            return {
+                label: f"{hashlib.sha256(data).hexdigest()} {len(data)} {parts[0]}".strip()
+                for label, data in (("received_file", parts[1]), ("sent_file", parts[2])) if data}
+        return {}
 
     def negotiated(self, asked, body):
         offset, size = struct.unpack("<HH", body[56:60])

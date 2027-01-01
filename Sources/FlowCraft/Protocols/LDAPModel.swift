@@ -29,7 +29,7 @@ struct LDAPModel: ProtocolModel {
     "RFC 4513": "bind.simple bind.anonymous bind.unauthenticated session.starttls",
     "RFC 4511 section 4.14.1": "session.implicit-tls",
     "RFC 4422": "bind.EXTERNAL", "RFC 4616": "bind.PLAIN", "RFC 4752": "bind.GSSAPI",
-    "RFC 2831": "bind.DIGEST-MD5", "MS-SPNG": "bind.GSS-SPNEGO", "MS-ADTS 3.1.1.3.4.4": "session.sealed",
+    "RFC 2831": "bind.DIGEST-MD5", "MS-SPNG": "bind.GSS-SPNEGO", "MS-ADTS 3.1.1.3.4.4": "session.sealed", "RFC 4422 3.7": "session.signed",
     "RFC 5802": "bind.SCRAM-SHA-1", "RFC 4532": "extended.who-am-i",
     "RFC 3062": "extended.password-modify", "RFC 3909": "extended.cancel", "RFC 2589": "extended.refresh",
     "RFC 2696": "control.paged-results", "RFC 2891": "control.server-sort", "RFC 3296": "control.manage-dsa-it",
@@ -109,6 +109,8 @@ struct LDAPModel: ProtocolModel {
     var number = 0
     /// The name of the last successful login.
     var user: String?
+    /// How many signed messages each side sent, once a login agreed to sign them.
+    var signed: [Int]?
     init(_ out: ConversationBuilder) { self.out = out }
 
     mutating func frame(_ number: Int, _ operation: [UInt8], _ list: [Control] = []) -> Content {
@@ -121,7 +123,13 @@ struct LDAPModel: ProtocolModel {
           })
         for item in list { out.cover("control.\(LDAPModel.controls[item.id]!)") }
       }
-      return Content(DER.tlv(0x30, body))
+      let message = DER.tlv(0x30, body)
+      guard signed != nil else { return Content(message) }
+      let side = [0x61, 0x64, 0x65, 0x67, 0x69, 0x6b, 0x6d, 0x6f, 0x73, 0x78, 0x79].contains(operation[0]) ? 1 : 0
+      defer { signed![side] += 1 }
+      let count = (0..<8).map { UInt8(truncatingIfNeeded: signed![side] >> (56 - 8 * $0)) }
+      // The checksum is random, since its key is in the sealed ticket.
+      return Content(vector32([5, 4, UInt8(side), 0xff, 0, 12, 0, 0] + count + message + out.rng.bytes(12)))
     }
 
     static let names = [5: "compareFalse", 6: "compareTrue", 14: "saslBindInProgress"]
@@ -432,6 +440,23 @@ struct LDAPModel: ProtocolModel {
           (KerberosModel.wrapped([1, 0, 0, 0], fromServer: false, &session.out.rng), nil),
         ])
       session.search()
+      session.unbind()
+    },
+    recipe("signed", 60) { session in
+      let ticket = KerberosModel.request(.service("ldap", "dc1.example.test"), mutual: true, &session.out.rng)
+      session.bind(
+        sasl: "GSSAPI",
+        [
+          (DER.tlv(0x60, SPNEGO.kerberosID + [1, 0] + ticket), KerberosModel.reply(&session.out.rng)),
+          ([], KerberosModel.wrapped([7, 0, 255, 255], fromServer: true, &session.out.rng)),
+          // The client picks signatures without encryption.
+          (KerberosModel.wrapped([2, 0, 255, 255], fromServer: false, &session.out.rng), nil),
+        ])
+      session.signed = [0, 0]
+      session.out.cover("session.signed")
+      let entries = session.entries()
+      session.search(entries: entries)
+      session.modify(alice, [(2, "sn", "New")])
       session.unbind()
     },
     recipe("login.digest", 3) { session in

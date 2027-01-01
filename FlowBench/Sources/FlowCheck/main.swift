@@ -104,27 +104,25 @@ func run(_ arguments: [String]) async throws -> [Report] {
       for flow in stream.finished { lines += flow.keyLog ?? [] }
     }
   }
-  let keyLog = hasSecrets ? SSLKeyLog.parse(lines.joined(separator: "\n")) : nil
+  var secrets = hasSecrets ? SessionSecrets.parse(lines.joined(separator: "\n")) : SessionSecrets()
+  // The secret of every generated connection.
+  secrets.tacacs = "bench-secret"
 
   var registry = AnalyzerRegistry()
   // Both match the HTTP/2 preface, so the more exact one comes first.
   registry.register(HTTP2ConnectionAnalyzer.self)
   registry.register(HTTPConnectionAnalyzer.self)
-  registry.registerTLS(keyLog: keyLog)
+  registry.register(secrets: secrets)
   registry.register(SSHConnectionAnalyzer.self)
   registry.register(RESPConnectionAnalyzer.self)
-  registry.registerUpgrades(keyLog: keyLog)
   registry.register(DNSTCPConnectionAnalyzer.self)
-  registry.register(SMB2ConnectionAnalyzer.self)
   registry.register(KerberosConnectionAnalyzer.self)
   registry.register(SIPConnectionAnalyzer.self)
   registry.register(SyslogConnectionAnalyzer.self)
   registry.register(ModbusConnectionAnalyzer.self)
   registry.register(BGPConnectionAnalyzer.self)
-  // The secret of every generated connection.
-  registry.registerTACACS(secret: Data("bench-secret".utf8))
   let engine = FlowEngine(
-    analyzers: registry, configuration: .init(quic: .init(keyLog: keyLog), packetEvents: false))
+    analyzers: registry, configuration: .init(quic: .init(keyLog: secrets.tls), packetEvents: false))
   var reports = [Report]()
   for workerCount in workers {
     let verifier = Verifier(measuresCoverage: measuresCoverage, hasSecrets: hasSecrets)

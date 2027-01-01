@@ -90,6 +90,10 @@ struct SMBSession {
     var detail: String?
     var status = Status.success
     var fields: [String: String] = [:]
+    /// The file that it is about, and for its data the place and the bytes.
+    var file: [UInt8]?
+    var place = 0
+    var data: Content?
     /// Units of 64 KiB that the call may move.
     var charge: UInt16 = 1
     init(
@@ -124,6 +128,43 @@ struct SMBSession {
   private var isEncrypted = false
   private var signs = false
   private var files: UInt64 = 0
+
+  /// What a monitor knows of an open file. A file that was not moved from its start to its end in
+  /// order has no hash.
+  private struct Moved {
+    var name: String
+    var read: FileDigest? = FileDigest()
+    var written: FileDigest? = FileDigest()
+  }
+  private var moved: [[UInt8]: Moved] = [:]
+  private var opened: [UInt8] = []
+  private mutating func noteFile(_ call: Call) -> [String: String] {
+    guard let handle = call.file else { return [:] }
+    let file = handle == Self.any ? opened : handle
+    let worked = !call.status.isError
+    switch call.command {
+    case .create where worked:
+      moved[file] = Moved(name: call.detail ?? "")
+      opened = file
+    case .read where worked:
+      guard let data = call.data, moved[file]?.read?.count == call.place else { return [:] }
+      moved[file]?.read?.add(data)
+    case .write:
+      guard worked, let data = call.data, moved[file]?.written?.count == call.place else {
+        moved[file]?.written = nil
+        return [:]
+      }
+      moved[file]?.written?.add(data)
+    case .close:
+      guard let file = moved.removeValue(forKey: file) else { return [:] }
+      var fields = [String: String]()
+      fields["received_file"] = file.read?.text(name: file.name)
+      fields["sent_file"] = file.written?.text(name: file.name)
+      return fields
+    default: break
+    }
+    return [:]
+  }
 
   init(_ out: ConversationBuilder) { self.out = out }
 
@@ -248,17 +289,16 @@ struct SMBSession {
     return fields
   }
 
-  /// A monitor cannot read encrypted calls.
+  /// A monitor cannot read encrypted calls without the key of the session.
   mutating func note(_ call: Call, answered: Bool = true) {
     out.cover("command.\(call.command.name)")
     if answered { out.cover("status.\(call.status.hexadecimal)") }
-    guard !isEncrypted else { return }
-    var fields = facts(call, tree)
+    var fields = facts(call, tree).merging(noteFile(call)) { $1 }
     if !answered { fields = user.merging(["command": call.command.name, "dialect": fields["dialect"]!]) { $1 } }
-    out.expect(
-      ExpectedTransaction(
-        "smb", request: shown(call), response: answered ? Self.text(call.status) : nil,
-        !answered ? .unanswered : call.status.isError ? .error : .ok, fields: fields))
+    let record = ExpectedTransaction(
+      "smb", request: shown(call), response: answered ? Self.text(call.status) : nil,
+      !answered ? .unanswered : call.status.isError ? .error : .ok, fields: fields)
+    if isEncrypted { out.expectInside(record) } else { out.expect(record) }
   }
 
   mutating func take(_ charge: UInt16 = 1) -> UInt64 {
@@ -577,15 +617,19 @@ struct SMBSession {
     for _ in 0..<4 { reply += le(Self.time) }
     reply += le(UInt64((open.size + 4095) / 4096 * 4096)) + le(UInt64(open.size))
     reply += le(UInt32(open.directory ? 0x10 : 0x20)) + le(UInt32(0)) + file + le(UInt32(0)) + le(UInt32(0))
-    return Call(
+    var call = Call(
       .create, Content(body), Content(reply), detail: name.isEmpty ? nil : name, status: open.status,
       fields: name.isEmpty ? [:] : ["filename": name])
+    call.file = file
+    return call
   }
 
   func close(_ file: [UInt8]) -> Call {
-    Call(
+    var call = Call(
       .close, Content(le(UInt16(24)) + [0, 0, 0, 0, 0, 0] + file),
       Content(le(UInt16(60)) + Array(repeating: 0, count: 58)))
+    call.file = file
+    return call
   }
 
   private static func charge(_ size: Int) -> UInt16 { UInt16(max(0, size - 1) / 65536 + 1) }
@@ -595,16 +639,20 @@ struct SMBSession {
     body += Array(repeating: 0, count: 17)
     let data = data ?? Content(fill: 0x72, count: size)
     let reply = Content(le(UInt16(17)) + [80, 0] + le(UInt32(data.count)) + Array(repeating: 0, count: 8)) + data
-    return Call(.read, Content(body), reply, status: status, charge: dialect >= 0x0210 ? Self.charge(size) : 1)
+    var call = Call(.read, Content(body), reply, status: status, charge: dialect >= 0x0210 ? Self.charge(size) : 1)
+    (call.file, call.place, call.data) = (file, offset, data)
+    return call
   }
 
   func write(_ file: [UInt8], at offset: Int, _ data: Content, status: Status = .success) -> Call {
     var body = le(UInt16(49)) + le(UInt16(112)) + le(UInt32(data.count)) + le(UInt64(offset)) + file
     body += Array(repeating: 0, count: 16)
     let reply = le(UInt16(17)) + [0, 0] + le(UInt32(data.count)) + Array(repeating: 0, count: 8)
-    return Call(
+    var call = Call(
       .write, Content(body) + data, Content(reply), status: status,
       charge: dialect >= 0x0210 ? Self.charge(data.count) : 1)
+    (call.file, call.place, call.data) = (file, offset, data)
+    return call
   }
 
   /// The largest call. SMB 2.0.2 has no larger ones than 64 KiB.
