@@ -383,13 +383,25 @@ The comparison needs SwiftFlow 0.18. The check knows the secret of the TACACS+ s
 
 ### Live capture
 
-[LiveCheck.sh](Tools/LiveCheck.sh) joins two virtual network interfaces, sends generated traffic over them in real time and faster, and compares what SwiftFlow reports from the live capture. It needs root.
+[LiveCheck.sh](Tools/LiveCheck.sh) joins virtual network interfaces in pairs, sends generated traffic over them in real time and faster, and compares what SwiftFlow reports from the live capture. It needs root.
 
 ```sh
 sudo Tools/LiveCheck.sh "$check" 3000
 ```
 
-The [Linux workflow](.github/workflows/linux.yml) runs the same with `libpcap` and with packet sockets, and measures the speed from memory. Neither has run yet.
+The [Linux workflow](.github/workflows/linux.yml) runs the same with `libpcap` and with packet sockets, and measures the speed from memory. It has not run yet.
+
+On an Apple silicon Mac, with 3,000 flows, the serial engine and two workers gave the same result:
+
+| Traffic | Packets | Packets/s | Mbit/s | Lost | Records |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Office, real time | 362,038 | 3,878 | 30 | 0 | All 3,009 flows match |
+| Coverage, real time | 71,107 | 553 | 2 | 0 | All 3,099 flows match |
+| Office, 10 times as fast | 362,038 | 38,800 | 296 | 0 | Not compared |
+| Office, 30 times as fast | 362,038 | 116,000 | 887 | 0 | Not compared |
+| Office, as fast as possible | 362,038 | 510,000 | 3,900 | 0 | Not compared |
+
+The fastest run lasts only 0.7 seconds, and no run reached a speed at which packets get lost. The interfaces are virtual, so this says nothing about a network card. `latestMilliseconds` tells how late a packet left at most. In real time it was 12 ms, and the comparison of times allows 50 ms.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow.
 
@@ -471,4 +483,4 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Done |
 | 47 | NetFlow and IPFIX as flow records in SwiftFlow | Done |
 | 48 | Remaining gaps, such as DHCP across parallel workers | Done |
-| 49 | Live capture, and measurements on Linux | Written, not run yet |
+| 49 | Live capture, and measurements on Linux | macOS done, Linux not run yet |

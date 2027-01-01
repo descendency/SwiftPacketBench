@@ -14,7 +14,7 @@ Three things limit it, in this order of importance:
 
 Version 0.9.0 is as fast as 0.8.0 with one worker and about 1 to 2% slower with four.
 
-These are replays of files on one Mac. They say nothing about live capture, packet loss or Linux.
+These are replays of files on one Mac. They say nothing about live capture, packet loss or Linux. [Live capture](FlowGeneration.md#live-capture) has its own check.
 
 **The first two limits are fixed** in SwiftPacket 0.10.0. The next section has the new numbers, and the rest of this review describes 0.9.0.
 
@@ -287,7 +287,7 @@ For users of the library:
 
 ## What this review does not cover
 
-- **Live capture.** All input was files. Packet loss, kernel buffers and batch delay on a real interface are not measured.
+- **Live capture.** All input was files. Packet loss, kernel buffers and batch delay on a real interface are not measured. A [later check](FlowGeneration.md#live-capture) over virtual interfaces lost no packets.
 - **Linux**, including the AF_PACKET reader.
 - **The protocol decoders inside the pipeline.** It does not call them. The `decoders` command measures each one alone on one thread, and not with many connections open at once.
 - **SwiftFlow and SwiftBeat**, which add their own work to each packet.

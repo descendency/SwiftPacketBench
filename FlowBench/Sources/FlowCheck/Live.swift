@@ -12,6 +12,8 @@ struct LiveReport: Encodable {
   /// Packets that the kernel dropped because the engine was too slow.
   let dropped: UInt64
   let seconds, packetsPerSecond, megabitsPerSecond: Double
+  /// How late a packet left at most. Later than 50 ms, and the times of a flow look wrong.
+  let latestMilliseconds: Double
   /// The flows whose records were compared. Zero without a check.
   let checkedFlows: Int
 }
@@ -122,20 +124,24 @@ func checkLive(
   let input = LivePackets(base: source.packets(), arrivals: arrivals, first: first)
 
   let began = Date()
-  let sending = Task.detached { [packets] in
+  let sending = Task.detached { [packets] () -> (seconds: TimeInterval, latest: Duration) in
     defer { sender.close() }
     let clock = ContinuousClock()
     let origin = clock.now
+    var latest = Duration.zero
     for (time, data) in packets {
       if plan.speed > 0 {
         let due = origin + .microseconds(Int64(Double(time - start) / plan.speed))
-        // Sleeping is not exact to the microsecond, and need not be.
-        let rest = due - clock.now
-        if rest > .microseconds(200) { try await Task.sleep(until: due, clock: clock) }
+        // Sleeping is not exact to the microsecond, and need not be. Without a tolerance of zero, macOS adds
+        // more than 100 ms to a long sleep.
+        if due - clock.now > .microseconds(200) {
+          try await Task.sleep(until: due, tolerance: .zero, clock: clock)
+        }
+        latest = max(latest, clock.now - due)
       }
       guard try sender.send(data) == data.count else { throw Failure("A packet left only in part") }
     }
-    return Date().timeIntervalSince(began)
+    return (Date().timeIntervalSince(began), latest)
   }
   // The capture never ends by itself.
   let closing = Task.detached { () -> UInt64 in
@@ -153,7 +159,7 @@ func checkLive(
   } else {
     _ = try await engine.runParallel(input.defragmented(), bus: bus, workers: workers)
   }
-  let seconds = try await sending.value
+  let (seconds, latest) = try await sending.value
   let dropped = await closing.value
   let received = arrivals.state.count
   if isChecked {
@@ -165,5 +171,6 @@ func checkLive(
   return LiveReport(
     workers: workers, capture: plan.usesPcap ? "pcap" : "afpacket", sent: packets.count, received: received,
     dropped: dropped, seconds: seconds, packetsPerSecond: Double(packets.count) / seconds,
-    megabitsPerSecond: Double(bytes) * 8 / seconds / 1e6, checkedFlows: isChecked ? verifier.matched : 0)
+    megabitsPerSecond: Double(bytes) * 8 / seconds / 1e6, latestMilliseconds: latest / .milliseconds(1),
+    checkedFlows: isChecked ? verifier.matched : 0)
 }
