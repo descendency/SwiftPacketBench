@@ -41,7 +41,17 @@ final class Verifier: @unchecked Sendable {
   /// Nil unless asked for.
   private(set) var coverage: RecordCoverage?
 
-  init(measuresCoverage: Bool = false) { coverage = measuresCoverage ? RecordCoverage() : nil }
+  private let hasSecrets: Bool
+
+  init(measuresCoverage: Bool = false, hasSecrets: Bool = false) {
+    coverage = measuresCoverage ? RecordCoverage() : nil
+    self.hasSecrets = hasSecrets
+  }
+
+  /// What SwiftFlow should report for a flow.
+  private func wanted(_ flow: ExpectedFlow) -> [ExpectedTransaction] {
+    hasSecrets ? flow.decrypted ?? flow.transactions : flow.transactions
+  }
 
   private func report(_ problem: String) {
     problemCount += 1
@@ -169,7 +179,7 @@ final class Verifier: @unchecked Sendable {
   private func settle(final: Bool) {
     settling.removeAll { match in
       let found = transactions[match.uid] ?? []
-      let wanted = match.expected.transactions
+      let wanted = wanted(match.expected)
       // SwiftFlow reports an unanswered DNS query after ten seconds.
       guard
         final || (found.count >= wanted.count && match.expected.lastMicrosecond + 60_000_000 < clock)

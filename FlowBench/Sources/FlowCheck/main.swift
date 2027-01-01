@@ -4,11 +4,13 @@ import SwiftFlowCore
 import SwiftPacketCore
 
 let usage = """
-  Usage: flow-check [--profile FILE --count N] [--script FILE] [--incidents FILE] [--seed N] [--workers LIST]
-         flow-check flows.pcap flows.jsonl [--workers LIST]
+  Usage: flow-check [--profile FILE --count N] [--script FILE] [--incidents FILE] [--seed N]
+                    [--workers LIST] [--secrets] [--coverage]
+         flow-check flows.pcap flows.jsonl [--workers LIST] [--secrets] [--coverage]
 
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
+  With --secrets, SwiftFlow gets the key log and must report what is inside encrypted connections.
   With --coverage, the report shows which of the generated behaviours the records tell.
   """
 
@@ -51,9 +53,14 @@ func run(_ arguments: [String]) async throws -> [Report] {
   var options = [String: String]()
   var paths = [String]()
   var measuresCoverage = false
+  var hasSecrets = false
   while let value = values.next() {
     if value == "--coverage" {
       measuresCoverage = true
+      continue
+    }
+    if value == "--secrets" {
+      hasSecrets = true
       continue
     }
     guard value.hasPrefix("--") else {
@@ -84,22 +91,31 @@ func run(_ arguments: [String]) async throws -> [Report] {
   guard let count = Int(options["--count"] ?? "0"), let seed = UInt64(options["--seed"] ?? "1")
   else { throw Failure(usage) }
 
+  var lines = [String]()
+  if hasSecrets {
+    for flow in truth { lines += flow.keyLog ?? [] }
+    if capture == nil {
+      // The engine needs all secrets at the start, so the first pass only collects them.
+      var stream = try FlowStream(profile: profile, flows: count, script: script, incidents: incidents, seed: seed)
+      while try stream.next() != nil {
+        for flow in stream.finished { lines += flow.keyLog ?? [] }
+        stream.finished.removeAll(keepingCapacity: true)
+      }
+      for flow in stream.finished { lines += flow.keyLog ?? [] }
+    }
+  }
+  let keyLog = hasSecrets ? SSLKeyLog.parse(lines.joined(separator: "\n")) : nil
+
   var registry = AnalyzerRegistry()
   // Both match the HTTP/2 preface, so the more exact one comes first.
   registry.register(HTTP2ConnectionAnalyzer.self)
   registry.register(HTTPConnectionAnalyzer.self)
-  registry.register(TLSConnectionAnalyzer.self)
+  registry.registerTLS(keyLog: keyLog)
   registry.register(SSHConnectionAnalyzer.self)
   registry.register(RESPConnectionAnalyzer.self)
-  registry.register(MySQLConnectionAnalyzer.self)
-  registry.register(PostgreSQLConnectionAnalyzer.self)
+  registry.registerUpgrades(keyLog: keyLog)
   registry.register(DNSTCPConnectionAnalyzer.self)
-  registry.register(SMTPConnectionAnalyzer.self)
-  registry.register(IMAPConnectionAnalyzer.self)
-  registry.register(POP3ConnectionAnalyzer.self)
-  registry.register(FTPConnectionAnalyzer.self)
   registry.register(SMB2ConnectionAnalyzer.self)
-  registry.register(LDAPConnectionAnalyzer.self)
   registry.register(KerberosConnectionAnalyzer.self)
   registry.register(SIPConnectionAnalyzer.self)
   registry.register(SyslogConnectionAnalyzer.self)
@@ -107,10 +123,11 @@ func run(_ arguments: [String]) async throws -> [Report] {
   registry.register(BGPConnectionAnalyzer.self)
   // The secret of every generated connection.
   registry.registerTACACS(secret: Data("bench-secret".utf8))
-  let engine = FlowEngine(analyzers: registry, configuration: .init(packetEvents: false))
+  let engine = FlowEngine(
+    analyzers: registry, configuration: .init(quic: .init(keyLog: keyLog), packetEvents: false))
   var reports = [Report]()
   for workerCount in workers {
-    let verifier = Verifier(measuresCoverage: measuresCoverage)
+    let verifier = Verifier(measuresCoverage: measuresCoverage, hasSecrets: hasSecrets)
     var bus = FlowEventBus()
     bus.subscribe { verifier.receive($0) }
     let start = Date()
