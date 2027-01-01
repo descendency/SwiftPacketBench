@@ -90,9 +90,9 @@ The first run showed two slow decoders, which are now faster:
 
 SIP searched its text character by character and, in a stream, parsed each header twice. Mail text was searched byte by byte for its last line.
 
-### Decryption and reading, after 0.10.0
+### Decryption and reading, in 0.10.1
 
-The next SwiftPacket version after 0.10.0 decrypts faster. MB/s on one core, before and after:
+SwiftPacket 0.10.1 decrypts faster than 0.10.0. MB/s on one core, before and after:
 
 | Protocol | Short connections | | | Replies of 2 MB | | |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
