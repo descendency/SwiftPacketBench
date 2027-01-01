@@ -4,7 +4,7 @@ import PacketCraft
 #if canImport(CryptoKit)
   import CryptoKit
 #else
-  import Crypto
+  @preconcurrency import Crypto
 #endif
 
 /// A hash with the derivations that TLS builds on it.

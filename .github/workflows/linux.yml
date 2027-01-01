@@ -12,8 +12,39 @@ on:
         default: main
 
 jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: SwiftPacketBench
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/SwiftPacket
+          ref: ${{ inputs.packet || 'main' }}
+          path: SwiftPacket
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/SwiftFlow
+          ref: ${{ inputs.flow || 'main' }}
+          path: SwiftFlow
+      - name: Install packages
+        run: apt-get update && apt-get install -y libpcap-dev iproute2 procps
+      - name: Computer
+        run: nproc; grep -m1 "model name" /proc/cpuinfo; free -h; uname -r
+      - name: Test
+        working-directory: SwiftPacketBench
+        run: swift test
+      - name: Build for release
+        working-directory: SwiftPacketBench
+        run: swift build -c release --product swift-packet-bench
+
   live:
-    name: Tests, live capture and speed
+    name: Live capture and speed
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
@@ -40,12 +71,7 @@ jobs:
         run: nproc; grep -m1 "model name" /proc/cpuinfo; free -h; uname -r
       - name: Build
         working-directory: SwiftPacketBench
-        run: |
-          swift build -c release --product swift-packet-bench
-          swift build -c release --package-path FlowBench --product flow-check
-      - name: Test
-        working-directory: SwiftPacketBench
-        run: swift test
+        run: swift build -c release --package-path FlowBench --product flow-check
       - name: Records and speed from memory
         working-directory: SwiftPacketBench
         run: |
