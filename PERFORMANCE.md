@@ -16,7 +16,7 @@ Version 0.9.0 is as fast as 0.8.0 with one worker and about 1 to 2% slower with 
 
 These are replays of files on one Mac. They say nothing about live capture, packet loss or Linux.
 
-**The first two limits are fixed** in the SwiftPacket version after 0.9.0. The next section has the new numbers, and the rest of this review describes 0.9.0.
+**The first two limits are fixed** in SwiftPacket 0.10.0. The next section has the new numbers, and the rest of this review describes 0.9.0.
 
 ## Update after the review
 
