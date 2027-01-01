@@ -46,6 +46,12 @@ struct Arguments {
   var warmups = 0
   var workers = [ParallelPipeline.Configuration().workers]
   var pipeline = ParallelPipeline.Configuration()
+  /// How many batches are in flight with a number of workers, if the caller did not set it.
+  func inFlight(workers: Int) -> Int {
+    var pipeline = pipeline
+    pipeline.workers = workers
+    return pipeline.inFlight
+  }
 
   static let usage = """
     Usage: swift-packet-bench [preset] [options] [sessions] [new.pcap]
@@ -63,6 +69,8 @@ struct Arguments {
            swift-packet-bench flows --incident-kinds (list incidents and their ATT&CK techniques)
            swift-packet-bench coverage flows.pcap flows.jsonl [--json] (share of the generated
                behaviours that SwiftPacket decodes)
+           swift-packet-bench decoders flows.pcap flows.jsonl [--protocols LIST] [--repeat N]
+               [--export export.pcap] [--json] (speed of the decoder of each protocol)
            swift-packet-bench calibrate conn.log new-profile.json [--client ADDRESS]...
                [--least-percent N] [--json] (a profile with the measured mix of a Zeek log)
            swift-packet-bench merge first.pcap second.pcap [more.pcap ...] new.pcapng
@@ -80,7 +88,7 @@ struct Arguments {
                         use a temporary pcap when no output path is given.
     --workers 1,2,4     Compare distinct worker counts (1...64, default 4).
     --batch-size N      Packets per batch (1...65536, default 2048).
-    --in-flight N       Maximum outstanding batches (1...64, default 4).
+    --in-flight N       Maximum outstanding batches (1...64, default twice the workers, at least 4).
     --unfused           Use separate decoding and monitoring.
     --warmup N          Verified passes to discard per configuration (0...100).
     --repeat N          Verified measured passes per configuration (1...1000).
