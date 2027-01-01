@@ -15,6 +15,20 @@ import FlowSecrets
 from FlowSecrets import need
 
 
+def message_files(data):
+    """The files that a monitor should report for one message."""
+    def digest(content, *name):
+        return " ".join([hashlib.sha256(content).hexdigest(), str(len(content)), *name])
+    fields = {"message_file": digest(data)}
+    message = email.message_from_bytes(data, policy=email.policy.default)
+    files = [digest(part.get_payload(decode=True), part.get_filename())
+             for part in message.walk() if part.get_filename()]
+    # Longer messages are not read.
+    if files and len(data) <= 4 << 20:
+        fields["attachments"] = ", ".join(files)
+    return fields
+
+
 def message_facts(data, stuffed=False, international=False):
     """Parse one message and name its form."""
     seen = set()
@@ -172,7 +186,7 @@ class SMTP(Talk):
             if not self.chunk:
                 self.mode = "command"
                 if self.last:
-                    self.complete()
+                    self.waiting[-1]["envelope"].update(self.complete())
             return True
         text = self.line(side)
         if text is None:
@@ -182,8 +196,8 @@ class SMTP(Talk):
         elif self.mode == "data":
             if text == ".":
                 self.mode = "command"
-                self.complete()
-                self.waiting.append({"line": "DATA_END", "envelope": dict(self.envelope)})
+                files = self.complete()
+                self.waiting.append({"line": "DATA_END", "envelope": {**self.envelope, **files}})
             else:
                 if text.startswith("."):
                     self.stuffed = True
@@ -241,12 +255,14 @@ class SMTP(Talk):
         if self.size is not None:
             need(self.size == len(self.message), "a wrong SIZE")
         self.seen |= message_facts(self.message, self.stuffed, self.international)
+        files = message_files(self.message)
         self.message, self.stuffed = b"", False
         self.messages += 1
         if self.messages > 1:
             self.seen.add("session.several-messages")
         if "," in self.envelope["rcptto"]:
             self.seen.add("recipient.several")
+        return files
 
     def shown(self, command):
         words = command["line"].split(" ", 2)
@@ -392,6 +408,7 @@ class POP3(Talk):
             data = "".join(line + "\r\n" for line in plain).encode()
             need(self.sizes.get(words[1], len(data)) == len(data), "a wrong message size")
             self.seen |= message_facts(data, stuffed)
+            self.items[-1]["fields"] = message_files(data)
         elif words[0] == "LIST":
             self.sizes = {number: int(size) for number, size in map(str.split, lines)}
         elif words[0] == "AUTH":
@@ -497,7 +514,9 @@ class IMAP(Talk):
         result = rest.split()[0]
         need(result in ("OK", "NO", "BAD"), "a bad result")
         self.seen.add(f"result.{result}")
-        self.report(self.shown(command), rest, "ok" if result == "OK" else "error")
+        if command["line"].startswith("APPEND") and command["literals"]:
+            command["files"] = message_files(command["literals"][0])
+        self.report(self.shown(command), rest, "ok" if result == "OK" else "error", command.get("files"))
         words = command["line"].split()
         if words[0] == "AUTHENTICATE" and result == "OK":
             self.seen.add(f"auth.{words[1]}")
@@ -532,6 +551,7 @@ class IMAP(Talk):
                     self.seen.add(name)
             if "BODY[] {" in rest:
                 self.seen |= message_facts(literals[0])
+                self.waiting[0]["files"] = message_files(literals[0])
 
 
 class FTP(Talk):

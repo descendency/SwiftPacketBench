@@ -231,6 +231,12 @@ final class Verifier: @unchecked Sendable {
             report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has the file \(file), expected none")
           }
         }
+        if ["smtp", "imap", "pop3"].contains(item.kind) {
+          let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"] == nil ? 0 : 1)
+          if twin.files.count != count {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has \(twin.files.count) files, expected \(count)")
+          }
+        }
         outcomes["\(item.kind) \(item.outcome.rawValue)", default: 0] += 1
       }
       if let extra = left.first {
@@ -279,6 +285,10 @@ final class Verifier: @unchecked Sendable {
   private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
     if let field = details[found.type]?[name] { return found.bufferText(field) }
     return switch name {
+    case "message_file": found.files.first { $0.mimeType == "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes)" }
+    case "attachments":
+      found.files.filter { $0.mimeType != "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
+        .joined(separator: ", ")
     case "sent_file": file(true, of: found)
     case "received_file": file(false, of: found)
     case "server_name": found.bufferText(.tlsSni)

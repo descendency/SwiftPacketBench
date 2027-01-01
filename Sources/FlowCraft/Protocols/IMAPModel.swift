@@ -57,6 +57,9 @@ struct IMAPModel: ProtocolModel {
     static let names = Set(
       IMAPModel().behaviours.map(\.name).filter { $0.hasPrefix("command.") }.map { String($0.dropFirst(8)) })
 
+    /// The files of the message that the next command moves.
+    var mail: [String: String]?
+
     mutating func note(_ command: String, _ result: String?) {
       let words = command.split(separator: " ")
       let verb = String(words[0])
@@ -65,7 +68,9 @@ struct IMAPModel: ProtocolModel {
       let ok = result?.hasPrefix("OK")
       out.expect(
         ExpectedTransaction(
-          "imap", request: shown, response: result, ok == nil ? .unanswered : ok! ? .ok : .error))
+          "imap", request: shown, response: result, ok == nil ? .unanswered : ok! ? .ok : .error,
+          fields: mail))
+      mail = nil
       if Self.names.contains(verb) { out.cover("command.\(verb)") }
       if verb == "UID", Self.names.contains(String(words[1])) { out.cover("command.\(words[1])") }
       if let result {
@@ -150,7 +155,9 @@ struct IMAPModel: ProtocolModel {
     mutating func read(_ kinds: [MailMessage], peek: Bool = false) {
       for (index, kind) in kinds.enumerated() {
         let size = out.downSize()
-        let message = kind.content(size: size, &out.rng)
+        let mail = kind.mail(size: size, &out.rng)
+        let message = mail.content
+        self.mail = mail.fields
         var body = untagged("\(index + 1) FETCH (UID \(index + 1) BODY[] {\(message.count)}")
         body.append(message)
         body.append(")\r\n")
@@ -204,7 +211,9 @@ struct IMAPModel: ProtocolModel {
   }
 
   private static func append(_ session: inout Session, mark: String, _ result: String) {
-    let message = MailMessage.plain.content(size: session.out.upSize(), &session.out.rng)
+    let mail = MailMessage.plain.mail(size: session.out.upSize(), &session.out.rng)
+    let message = mail.content
+    session.mail = mail.fields
     let tag = session.tag()
     let command = "APPEND Sent (\\Seen) {\(message.count)\(mark)}"
     let line = Content("\(tag) \(command)\r\n")
