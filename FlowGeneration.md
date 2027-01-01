@@ -341,6 +341,10 @@ Detection misses `port.knocking`, and takes `harmless.update-check` for a beacon
 
 Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. `laterFragments` counts packets that only continue a fragmented one, because monitors that join fragments do not count them. A message without an answer, such as a syslog line or a BGP route, is a transaction with the outcome `ok` and no response. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
 
+A transaction can have `details`, the facts beyond its main fields that a monitor should report. Files are in `sent_file` and `received_file` as SHA-256, size and name, mail messages in `message_file`, and attachments in `attachments` if the message has at most 4 MiB.
+
+Each record says twice what an encrypted connection should show: without secrets, and in `decrypted` with them. For SSH, `decrypted` has the logins, channels, forwarded ports and files. For SMB it has the sealed calls. Sealed LDAP stays closed, because monitors have no way to take its keys.
+
 ## Check the output
 
 [CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
@@ -370,7 +374,22 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The comparison needs SwiftFlow 0.17, the first version with records for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP and compressed MySQL sessions. The check knows the secret of the TACACS+ servers, because without it the sessions stay encrypted. There are no known gaps.
+The comparison needs SwiftFlow 0.18. The check knows the secret of the TACACS+ servers, because without it the sessions stay encrypted. There are no known gaps. More options:
+
+- `--secrets` gives SwiftFlow the secrets of every connection, and expects the records of what is inside.
+- `--coverage` reports the share of the generated behaviours that SwiftFlow's records show. With 8,000 flows, seed 1 and the secrets, it is all 2,790 that a monitor should report. Another 210 are left out, each with its reason: 109 are only a way to encode the same value, 98 only an order of messages, and 3 only say how a key was made.
+- `--exporter FILE export.pcap export.jsonl` compares the flow records that SwiftFlow reads from NetFlow and IPFIX with those that were sent. The five examples match, with the serial engine and with four workers.
+- `--live SEND,RECEIVE` sends the traffic over a real link. See below.
+
+### Live capture
+
+[LiveCheck.sh](Tools/LiveCheck.sh) joins two virtual network interfaces, sends generated traffic over them in real time and faster, and compares what SwiftFlow reports from the live capture. It needs root.
+
+```sh
+sudo Tools/LiveCheck.sh "$check" 3000
+```
+
+The [Linux workflow](.github/workflows/linux.yml) runs the same with `libpcap` and with packet sockets, and measures the speed from memory. Neither has run yet.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow.
 
@@ -382,13 +401,13 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 - `smtp.log`, `imap.log`, `pop3.log`, `ftp.log`, `smb.log`, `kerberos.log`, `ldap.log`, `mysql.log`, `postgresql.log` and `redis.log`
 - `sip.log`, `dhcp.log`, `ntp.log`, `syslog.log`, `bgp.log`, `modbus.log`, `coap.log` and `tacacs.log`
 
-In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is only compared with EVE and not with the expected records.
+In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is compared with the expected files of mail, FTP, SMB and SFTP, and with EVE. Each profile runs a second time with `--key-log`, and then also has `websocket.log`, `ftp_data.log` and the logs of SSH contents. `netflow.log` is compared with the records of each exporter example.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.42. With that, all records of about 40,000 flows match for each of three seeds, and there are no known gaps. For HTTP/1.1, DNS, Redis, IMAP, POP3 and the eight newest logs, the expected records hold only the request, the response and the outcome, so other columns are not compared.
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.43. With that, all records of about 40,000 flows match for each of three seeds, with and without keys, and there are no known gaps. The column `details` is only compared in SwiftFlow.
 
 ## Limits
 
@@ -446,10 +465,10 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 40 | Speed of every protocol decoder, and faster SIP and mail text | Done |
 | 41 | Faster decryption of QUIC, TLS and SSH, and faster reading of large captures | Done |
 | 42 | Records and logs in SwiftFlow and SwiftBeat for TACACS+, NTP, syslog, SIP, DHCP, BGP, Modbus, CoAP and compressed MySQL | Done |
-| 43 | Share of the generated behaviours that SwiftFlow reports, and more expected details | Next |
-| 44 | Every protocol inside TLS, and HTTP/3 inside QUIC, when keys are given | Planned |
-| 45 | Decrypted SMB and SSH, and sealed LDAP | Planned |
-| 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Planned |
-| 47 | NetFlow and IPFIX as flow records in SwiftFlow | Planned |
-| 48 | Remaining gaps, such as DHCP across parallel workers | Planned |
-| 49 | Live capture, and measurements on Linux | Planned |
+| 43 | Share of the generated behaviours that SwiftFlow reports, and more expected details | Done |
+| 44 | Every protocol inside TLS, and HTTP/3 inside QUIC, when keys are given | Done |
+| 45 | Decrypted SMB and SSH, and signed LDAP | Done |
+| 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Done |
+| 47 | NetFlow and IPFIX as flow records in SwiftFlow | Done |
+| 48 | Remaining gaps, such as DHCP across parallel workers | Done |
+| 49 | Live capture, and measurements on Linux | Written, not run yet |
