@@ -43,6 +43,10 @@ package func runCommand(_ arguments: [String]) async -> Int32 {
       print(try DecodeCoverage(Array(arguments.dropFirst())).run())
       return 0
     }
+    if arguments.first == "decoders" {
+      print(try DecoderBenchmark(Array(arguments.dropFirst())).run())
+      return 0
+    }
     if arguments.first == "calibrate" {
       print(try CalibrateCommand(Array(arguments.dropFirst())).run())
       return 0

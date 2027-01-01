@@ -84,13 +84,13 @@ struct Replay: Encodable {
     }
     let series = args.workers.indices.map { i in
       Series(
-        workers: args.workers[i], samples: samples[i],
+        workers: args.workers[i], inFlight: args.inFlight(workers: args.workers[i]), samples: samples[i],
         summary: Distribution(times: samples[i].map(\.nanoseconds), packets: packets))
     }
     return Self(
       captureSHA256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
       swiftPacketVersion: SwiftPacket.version, counts: counts, batchSize: args.pipeline.batchSize,
-      inFlight: args.pipeline.inFlight, warmups: args.warmups, fused: args.pipeline.fused,
+      inFlight: series.compactMap(\.inFlight).max() ?? 0, warmups: args.warmups, fused: args.pipeline.fused,
       series: series)
   }
 }

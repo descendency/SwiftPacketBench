@@ -420,6 +420,17 @@ The command decodes every flow and compares what SwiftPacket's typed values show
 
 With 8,000 flows and seed 1, SwiftPacket decodes all 2,930 behaviours. Before phase 34 it was 43.4%, judged by reading the parsers. After phases 34 to 37 it was 54.0%, 73.0%, 81.8% and 93.5%. Seeds 7 and 8 also give 100%. The figure says that SwiftPacket reads what this generator writes, not that it reads everything a protocol allows. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
 
+## Decoder speed
+
+The `decoders` command takes the same two files and times SwiftPacket's decoder of each protocol.
+
+```sh
+swift-packet-bench decoders flows.pcap flows.jsonl
+swift-packet-bench decoders flows.pcap flows.jsonl --protocols quic,tls --repeat 20 --json
+```
+
+It reads the capture, sorts the TCP streams and opens the TLS below other protocols before the clock starts. Each round runs all flows of a protocol on one thread, and the report shows the median. The command fails if a decoder finds no messages or not the same number in each round. Add `--export` with a capture that `flows --export` wrote to time NetFlow and IPFIX records too. The weights and sizes of the profile decide what is measured, so compare only runs with the same files. [PERFORMANCE.md](PERFORMANCE.md#protocol-decoders) has results.
+
 ## Roadmap
 
 | Phase | Content | Status |
@@ -441,3 +452,5 @@ With 8,000 flows and seed 1, SwiftPacket decodes all 2,930 behaviours. Before ph
 | 36 | SMB, LDAP, Kerberos details and the remaining DNS records in SwiftPacket | Done |
 | 37 | QUIC and HTTP/3, HTTP/2 frames, SSH and the rest of TLS in SwiftPacket | Done |
 | 38 | Mail, HTTP, FTP, Redis and SIP contents, NetFlow 9 and IPFIX records in SwiftPacket, and every behaviour measured | Done |
+| 39 | Faster worker choice and a longer queue in `ParallelPipeline`, and a performance review | Done |
+| 40 | Speed of every protocol decoder, and faster SIP and mail text | Done |

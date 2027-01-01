@@ -269,6 +269,41 @@ func archiveReplay(mode: String) async throws {
   #expect(throws: UsageError.self) { try DecodeCoverage([capture.path]) }
 }
 
+@Test func decoderBenchmark() async throws {
+  // Each protocol that the coverage check measures has a benchmark.
+  #expect(Set(DecoderBenchmark.decoders.keys) == Set(DecodeCoverage.measured.keys))
+
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let paths = ["a.pcap", "a.jsonl", "export.pcap"].map { folder.appendingPathComponent($0).path }
+  let examples = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("Examples")
+  _ = try FlowCommand([
+    "--profile", examples.appendingPathComponent("flows-coverage.json").path, "--count", "290", "--truth", paths[1],
+    "--exporter", examples.appendingPathComponent("export-ipfix.json").path, "--export", paths[2], paths[0],
+  ]).run()
+
+  // Every decoder finds messages, or the benchmark fails.
+  let report = try DecoderBenchmark([paths[0], paths[1], "--export", paths[2], "--repeat", "1"]).report()
+  #expect(report.rows.map(\.name) == DecoderBenchmark.decoders.keys.sorted() + ["netflow"])
+  #expect(report.rows.allSatisfy { $0.messages > 0 && $0.bytes > 0 && $0.nanoseconds > 0 })
+  let one = try DecoderBenchmark([paths[0], paths[1], "--protocols", "dns,sip", "--repeat", "1"]).report()
+  #expect(one.rows.map(\.name) == ["dns", "sip"])
+  #expect(one.text.split(separator: "\n").count == 3)
+
+  #expect(throws: UsageError.self) { try DecoderBenchmark([paths[0]]) }
+  #expect(throws: UsageError.self) { try DecoderBenchmark([paths[0], paths[1], "--repeat", "0"]) }
+  #expect(throws: UsageError.self) { try DecoderBenchmark([paths[0], paths[1], "--protocols", "nothing"]) }
+}
+
+/// The queue follows the number of workers unless the caller sets it.
+@Test func queueFollowsWorkers() throws {
+  let chosen = try Arguments(["--in-flight", "3"])
+  #expect([1, 8].map(chosen.inFlight) == [3, 3])
+  #expect([1, 8].map(try Arguments([]).inFlight) == [4, 16])
+}
+
 /// `record` with the behaviours and protocol of another.
 private func swap(_ record: FlowCraft.ExpectedFlow, behavioursOf other: FlowCraft.ExpectedFlow) throws -> FlowCraft.ExpectedFlow {
   var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])

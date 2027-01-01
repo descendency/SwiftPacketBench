@@ -51,6 +51,8 @@ struct Distribution: Codable {
 
 struct Series: Codable {
   let workers: Int
+  /// Batches in flight, which follow the workers by default. Reports from before 0.35 lack it.
+  let inFlight: Int?
   let samples: [Sample]
   let summary: Distribution
 }
@@ -75,6 +77,7 @@ struct Results: Codable {
   let certificateEvents: Int
   let sshEvents: Int
   let batchSize: Int
+  /// The largest number of any series.
   let inFlight: Int
   let fused: Bool
   let warmups: Int
@@ -137,7 +140,8 @@ struct Results: Codable {
     }
     let series = args.workers.indices.map { index in
       Series(
-        workers: args.workers[index], samples: samples[index],
+        workers: args.workers[index], inFlight: args.inFlight(workers: args.workers[index]),
+        samples: samples[index],
         summary: Distribution(
           times: samples[index].map(\.nanoseconds), packets: workload.capture.count))
     }
@@ -156,7 +160,7 @@ struct Results: Codable {
       flows: flowCount, datagrams: datagrams, httpMessages: workload.events.count,
       tlsEvents: workload.tlsEvents, certificateEvents: workload.certificateEvents,
       sshEvents: workload.sshEvents, batchSize: args.pipeline.batchSize,
-      inFlight: args.pipeline.inFlight, fused: args.pipeline.fused, warmups: args.warmups,
+      inFlight: series.compactMap(\.inFlight).max() ?? 0, fused: args.pipeline.fused, warmups: args.warmups,
       series: series)
   }
 
@@ -168,14 +172,14 @@ struct Results: Codable {
       "SwiftPacket \(swiftPacketVersion) | \(build) | \(reader) | archive \(archive) | \(preset) | \(sessions) sessions",
       "Verified \(packets) frames, \(frameBytes) bytes, \(flows) flows, \(datagrams) reassembled datagrams",
       "\(httpMessages) HTTP messages, \(tlsEvents) TLS events (\(certificateEvents) chains), \(sshEvents) SSH events",
-      "Batch size \(batchSize) | in flight \(inFlight) | fused \(fused) | warmups \(warmups)",
+      "Batch size \(batchSize) | fused \(fused) | warmups \(warmups)",
     ]
     for run in series {
       let summary = run.summary
       let median = String(format: "%.3f", summary.medianNanoseconds / 1e6)
       let p95 = String(format: "%.3f", Double(summary.p95Nanoseconds) / 1e6)
       lines.append(
-        "Workers \(run.workers) | runs \(run.samples.count) | median \(median) ms | p95 \(p95) ms | \(Int(summary.packetsPerSecond)) packets/s"
+        "Workers \(run.workers) | in flight \(run.inFlight ?? inFlight) | runs \(run.samples.count) | median \(median) ms | p95 \(p95) ms | \(Int(summary.packetsPerSecond)) packets/s"
       )
     }
     return lines.joined(separator: "\n")

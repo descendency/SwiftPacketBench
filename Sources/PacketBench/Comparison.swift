@@ -52,12 +52,13 @@ extension Results {
     else { throw ReportError("Invalid or unsupported benchmark report") }
     let batches = (packets - 1) / batchSize + 1
     return try series.map { run in
-      guard (1...64).contains(run.workers), run.samples.count == count else {
+      let depth = run.inFlight ?? inFlight
+      guard (1...64).contains(run.workers), (1...64).contains(depth), run.samples.count == count else {
         throw ReportError("Invalid worker or sample count")
       }
       for sample in run.samples {
         guard sample.nanoseconds > 0, sample.batches == batches,
-          (1...min(inFlight, batches)).contains(sample.peakInFlight),
+          (1...min(depth, batches)).contains(sample.peakInFlight),
           sample.packetsByWorker.count == run.workers
         else {
           throw ReportError("Inconsistent benchmark sample")
@@ -103,11 +104,15 @@ struct Comparison: Encodable {
       before.archive == after.archive,
       before.warmups == after.warmups,
       before.batchSize == after.batchSize, before.inFlight == after.inFlight,
+      before.series.map({ $0.inFlight ?? before.inFlight }) == after.series.map({ $0.inFlight ?? after.inFlight }),
       before.fused == after.fused, before.series.map(\.workers) == after.series.map(\.workers),
       before.series.first?.samples.count == after.series.first?.samples.count
     else {
       throw ReportError(
-        "Build mode, reader, archive, pipeline settings, worker order and pass counts must match")
+        """
+        Build mode, reader, archive, pipeline settings, worker order and pass counts must match. \
+        The default of --in-flight depends on the SwiftPacket version, so set it for a comparison.
+        """)
     }
     guard before.packets == after.packets, before.frameBytes == after.frameBytes,
       before.flows == after.flows, before.datagrams == after.datagrams,

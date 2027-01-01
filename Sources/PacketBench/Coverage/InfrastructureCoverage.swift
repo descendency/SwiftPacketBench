@@ -83,9 +83,13 @@ extension DecodeCoverage {
     return shown
   }
 
-  private static func tacacs(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
+  static func tacacsSecret(_ record: ExpectedFlow) -> Data? {
     let prefix = "TACACS_SECRET "
-    let secret = record.keyLog?.first { $0.hasPrefix(prefix) }.map { bytes(hex: $0.dropFirst(prefix.count)) }
+    return record.keyLog?.first { $0.hasPrefix(prefix) }.map { bytes(hex: $0.dropFirst(prefix.count)) }
+  }
+
+  private static func tacacs(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
+    let secret = tacacsSecret(record)
     typealias Message = TACACSPlusMessage
     let status: [Message.AuthenticationReply.Status: String] = [
       .pass: "pass", .fail: "fail", .getData: "getdata", .getUser: "getuser", .getPassword: "getpass",

@@ -87,7 +87,7 @@ func run(_ arguments: [String]) throws {
         "# SwiftPacket benchmark results", "",
         "SwiftPacket \(result.swiftPacketVersion), release build. Each worker count ran one verified warmup and \(repeats) measured passes of \(sessions) sessions.",
         "",
-        "Reader \(result.reader) · archive \(result.archive) · fused \(result.fused) · batch size \(result.batchSize) · in flight \(result.inFlight)",
+        "Reader \(result.reader) · archive \(result.archive) · fused \(result.fused) · batch size \(result.batchSize) · in flight up to \(result.inFlight)",
         "",
         "Rates use the median replay time. The p95 is the nearest-rank duration of a whole replay.",
         "",

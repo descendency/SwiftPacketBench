@@ -122,7 +122,7 @@ struct DecodeCoverage {
     var bytes: Data
   }
 
-  private struct Traffic {
+  struct Traffic {
     var flows: [Flow]
 
     /// The bytes of one side that wait for earlier ones.

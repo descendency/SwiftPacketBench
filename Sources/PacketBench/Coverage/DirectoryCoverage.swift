@@ -280,14 +280,18 @@ extension DecodeCoverage {
 
   // MARK: SMB
 
-  private static func smb(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
+  static func smbKeys(_ record: ExpectedFlow) -> [UInt64: Data] {
     var keys: [UInt64: Data] = [:]
     for line in record.keyLog ?? [] {
       let parts = line.split(separator: " ")
       guard parts.count == 3, parts[0] == "SMB_SESSION" else { continue }
       keys[bytes(hex: parts[1]).reversed().reduce(0) { $0 << 8 | UInt64($1) }] = bytes(hex: parts[2])
     }
-    var connection = SMB2Connection(sessionKeys: keys)
+    return keys
+  }
+
+  private static func smb(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
+    var connection = SMB2Connection(sessionKeys: smbKeys(record))
     var requests: [UInt64: SMB2Contents] = [:]
     var users = [String]()
     var shown = Set<String>()

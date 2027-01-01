@@ -20,7 +20,7 @@ Decode TACACS+, protected LDAP, DFS referrals and TLS 1.3 streams with the [layo
 
 Run the [compatibility verification suite](ScapyParity.md#verified-benchmark-coverage) to check the built binaries against Scapy and generate a JSON report.
 
-See [benchmark results and verification](BENCHMARKS.md) for measured throughput at 4,096 and 16,000 sessions and instructions to reproduce the runs.
+See [benchmark results and verification](BENCHMARKS.md) for measured throughput at 4,096 and 16,000 sessions and instructions to reproduce the runs. The [performance review](PERFORMANCE.md) explains where the time goes and lists the speed of each protocol decoder.
 
 ## SwiftPacket benchmark compatibility
 
@@ -34,7 +34,7 @@ swift Tools/VerifyReplacement.swift "$bin"
 
 ## Run
 
-Use Swift 6 and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline`, a public `LayerType.allBuiltIn` and byte-exact serialization for TLS, DTLS, QUIC, SIP, NetFlow, sFlow and Linux SLL2. The `coverage` command also needs SwiftPacket 0.9.0 or later. The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
+Use Swift 6 and a sibling checkout at `../SwiftPacket` that includes `ParallelPipeline`, a public `LayerType.allBuiltIn` and byte-exact serialization for TLS, DTLS, QUIC, SIP, NetFlow, sFlow and Linux SLL2. The `coverage` and `decoders` commands also need SwiftPacket 0.9.0 or later. The benchmark links SwiftPacket's umbrella product, which requires libpcap. macOS supplies it with the SDK. Linux needs the libpcap development package.
 
 ```sh
 swift test
@@ -78,7 +78,7 @@ The CLI rotates the first worker count each round. Each pass opens a new reader 
 | `--reader` | memory | `memory`, `file`, `dispatch` or `next` |
 | `--workers` | 4 | Comma-separated distinct counts from 1 through 64 |
 | `--batch-size` | 2,048 | 1–65,536 packets |
-| `--in-flight` | 4 | 1–64 batches |
+| `--in-flight` | Twice the workers, at least 4 | 1–64 batches |
 | `--unfused` | Fused decoding | Separate decoding and monitoring |
 | `--warmup` | 0 | 0–100 discarded passes per worker count |
 | `--repeat` | 1 | 1–1,000 measured passes per worker count |
