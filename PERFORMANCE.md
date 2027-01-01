@@ -287,7 +287,7 @@ For users of the library:
 
 ## What this review does not cover
 
-- **Live capture.** All input was files. Packet loss, kernel buffers and batch delay on a real interface are not measured. A [later check](FlowGeneration.md#live-capture) over virtual interfaces lost no packets.
+- **Live capture.** All input was files. Packet loss, kernel buffers and batch delay on a real interface are not measured. A [later check](FlowGeneration.md#live-capture) over virtual interfaces lost no packets on macOS, and shows where the loss begins on Linux.
 - **Linux**, including the AF_PACKET reader.
 - **The protocol decoders inside the pipeline.** It does not call them. The `decoders` command measures each one alone on one thread, and not with many connections open at once.
 - **SwiftFlow and SwiftBeat**, which add their own work to each packet.

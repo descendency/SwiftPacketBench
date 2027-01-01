@@ -389,7 +389,7 @@ The comparison needs SwiftFlow 0.18. The check knows the secret of the TACACS+ s
 sudo Tools/LiveCheck.sh "$check" 3000
 ```
 
-The [Linux workflow](.github/workflows/linux.yml) runs the same with `libpcap` and with packet sockets, and measures the speed from memory. It has not run yet.
+The [Linux workflow](.github/workflows/linux.yml) runs the same with `libpcap` and with packet sockets, and checks three profiles from memory. It needs no password, because it runs in a container with the rights.
 
 On an Apple silicon Mac, with 3,000 flows, the serial engine and two workers gave the same result:
 
@@ -402,6 +402,16 @@ On an Apple silicon Mac, with 3,000 flows, the serial engine and two workers gav
 | Office, as fast as possible | 362,038 | 510,000 | 3,900 | 0 | Not compared |
 
 The fastest run lasts only 0.7 seconds, and no run reached a speed at which packets get lost. The interfaces are virtual, so this says nothing about a network card. `latestMilliseconds` tells how late a packet left at most. In real time it was 12 ms, and the comparison of times allows 50 ms.
+
+On Linux, in a GitHub runner with 4 virtual processors (AMD EPYC 7763), every record matches in real time too: 3,009 office flows and 3,099 coverage flows, with both ways to capture, the serial engine and two workers. Faster office traffic shows where the loss begins:
+
+| Office traffic | Packets/s | `libpcap`, serial | `libpcap`, 2 workers | Packet sockets, serial | Packet sockets, 2 workers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 times as fast | 38,800 | 0 | 0 | 0 | 0 |
+| 30 times as fast | 116,000 | 0 | 0 | 31,178 (8.6%) | 0 |
+| As fast as possible | 209,000 to 255,000 | 18,830 (5.2%) | 0 | 27,171 (7.5%) | 0 |
+
+These are packets lost out of 362,038. The serial engine falls behind in bursts, and two workers lost nothing. The kernel counted every lost packet. This is one run on a shared computer that also sends the traffic, so the numbers are only a rough guide.
 
 On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 packets, 21.7 GB) in 31 seconds with at most 322 open together. It used 556 MiB of memory, because an open encrypted connection keeps its ciphertext until it ends. Runs of 25,000 and 50,000 flows used 474 MiB. In a run of 100,140 flows with another seed, every flow record matched in SwiftFlow.
 
@@ -483,4 +493,4 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 46 | Files from mail, FTP and SMB, and WebSocket and gRPC messages | Done |
 | 47 | NetFlow and IPFIX as flow records in SwiftFlow | Done |
 | 48 | Remaining gaps, such as DHCP across parallel workers | Done |
-| 49 | Live capture, and measurements on Linux | macOS done, Linux not run yet |
+| 49 | Live capture, and measurements on Linux | Done |
