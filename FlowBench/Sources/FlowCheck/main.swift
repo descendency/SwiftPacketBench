@@ -181,7 +181,11 @@ func run(_ arguments: [String]) async throws -> any Encodable {
     verifier.finish()
     try check(verifier, workers: workerCount)
     var resources = rusage()
-    getrusage(RUSAGE_SELF, &resources)
+    #if os(Linux)
+      getrusage(Int32(RUSAGE_SELF.rawValue), &resources)
+    #else
+      getrusage(RUSAGE_SELF, &resources)
+    #endif
     #if os(Linux)
       let peak = Int(resources.ru_maxrss) >> 10
     #else
