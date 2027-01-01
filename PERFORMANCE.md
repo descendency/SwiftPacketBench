@@ -90,6 +90,29 @@ The first run showed two slow decoders, which are now faster:
 
 SIP searched its text character by character and, in a stream, parsed each header twice. Mail text was searched byte by byte for its last line.
 
+### Decryption and reading, in 0.10.1
+
+SwiftPacket 0.10.1 decrypts faster than 0.10.0. MB/s on one core, before and after:
+
+| Protocol | Short connections | | | Replies of 2 MB | | |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| QUIC with HTTP/3 | 102 | 152 | +48% | 293 | 422 | +44% |
+| SSH | 1,041 | 1,230 | +18% | 2,359 | 2,640 | +12% |
+| TLS | 948 | 1,045 | +10% | 1,822 | 1,961 | +8% |
+| SMB | 539 | 642 | +19% | | | 0% |
+
+Key derivation and the block cipher for packet headers used many small arrays. CryptoKit also takes about 480 ns longer to read a 12-byte nonce from an array than from raw bytes, and every packet has one. What is left for QUIC is mostly the work inside CryptoKit.
+
+On large captures the reading thread mostly waits for memory, because each packet header tells where the next one is. A minimal C program needs 84 to 94 ns per packet just to follow the headers of an office capture of 1.8 GB. That sets a limit near 11 million packets per second for one reading thread on this Mac. SwiftPacket now asks for the next header while it works on the current packet:
+
+| 8 workers | Before | After | Change | Reading thread, ns per packet |
+| --- | ---: | ---: | ---: | ---: |
+| Office | 6.77 | 7.45 | +10% | 137 → 122 |
+| Browsing | 4.54 | 4.54 | 0% | 123 → 114 |
+| Presets that fit in the caches | | | −2% to +1% | unchanged |
+
+Going past that limit needs several threads that read parts of one file.
+
 ## Throughput
 
 Millions of packets per second, from the median replay. Speedup compares eight workers with one.
@@ -250,10 +273,10 @@ Between 40 and 55% of the time goes to managing values and not to parsing. `Capt
 | --- | --- | --- | --- |
 | 1, done | Teach the fast path of `MonitorRoute.hash` about VLAN tags, then ICMP and ordinary UDP. Tunnels and fragments must keep the full decode. | Removes up to 300 ns per such packet from the serial part. `lan` should then scale like the other presets. | Measured cause, estimated effect |
 | 2, done | Let the default for `inFlight` grow with the number of workers, for example 16 for eight workers. Until then, set it by hand. | +37% on browsing, +12% on office, for about 25 MB more | Measured |
-| 3 | Profile the reading thread on large captures: records, batches and cold memory. | Raises the ceiling of about 7 million packets per second | Measured limit, unknown gain |
+| 3, done | Profile the reading thread on large captures: records, batches and cold memory. | Raises the ceiling of about 7 million packets per second | Measured limit, unknown gain |
 | 4 | Pass `CaptureInfo` and `StreamEvent` with fewer copies. | Part of the 40 to 55% spent on managing values | Profile only |
 | 5 | Parse each ClientHello once, as a stream. | About 33 ns per packet on the stage mix | Measured |
-| 6 | Profile `QUICConnection`: keys, packet protection and frames. | Faster decryption of the slowest common protocol | Measured cost, unknown gain |
+| 6, done | Profile `QUICConnection`: keys, packet protection and frames. | Faster decryption of the slowest common protocol | Measured cost, unknown gain |
 
 For users of the library:
 

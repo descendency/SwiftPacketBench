@@ -454,3 +454,4 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 38 | Mail, HTTP, FTP, Redis and SIP contents, NetFlow 9 and IPFIX records in SwiftPacket, and every behaviour measured | Done |
 | 39 | Faster worker choice and a longer queue in `ParallelPipeline`, and a performance review | Done |
 | 40 | Speed of every protocol decoder, and faster SIP and mail text | Done |
+| 41 | Faster decryption of QUIC, TLS and SSH, and faster reading of large captures | Done |
