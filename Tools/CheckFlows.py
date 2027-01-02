@@ -18,6 +18,8 @@ FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP. FlowIndustria
 FlowAccess.py reads RADIUS, SNMP and NTLM logins.
 FlowMessaging.py reads MQTT, RFB, IRC with its files, and XMPP.
 FlowRDP.py reads RDP over TCP and UDP.
+FlowRemote.py reads Telnet, rlogin, rsh, the port mapper, MOUNT and NFS.
+FlowPeers.py reads NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -54,6 +56,8 @@ import FlowLines
 import FlowMessaging
 import FlowQUIC
 import FlowRDP
+import FlowPeers
+import FlowRemote
 import FlowSecrets
 import FlowTCP
 import FlowContents
@@ -693,6 +697,12 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in FlowMessaging.READERS and (client or server):
         kind = truth["protocol"]
         seen, found = FlowMessaging.check_messaging(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowRemote.CHECKS and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRemote.check_remote(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowPeers.CHECKS and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowPeers.check_peers(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
@@ -777,7 +787,7 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "4400"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "7600"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
             "loss": ["--profile", root / "flows-loss.json", "--count", "4000",

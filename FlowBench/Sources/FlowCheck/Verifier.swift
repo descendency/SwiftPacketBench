@@ -360,6 +360,20 @@ final class Verifier: @unchecked Sendable {
       "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
       "message": .tacacsMessage,
     ],
+    "telnet": ["user": .loginUser, "terminal": .loginTerminal],
+    "rlogin": ["user": .loginUser, "client_user": .loginClientUser, "terminal": .loginTerminal],
+    "rsh": ["user": .loginUser, "client_user": .loginClientUser, "command": .loginCommand],
+    "portmapper": ["version": .rpcVersion, "program": .rpcProgram, "user": .rpcUser, "host": .rpcHost],
+    "rpc": ["version": .rpcVersion, "program": .rpcProgram, "user": .rpcUser, "host": .rpcHost],
+    "mount": ["version": .rpcVersion, "path": .rpcPath, "user": .rpcUser, "host": .rpcHost],
+    "nfs": ["version": .rpcVersion, "path": .rpcPath, "user": .rpcUser, "host": .rpcHost],
+    "netbios": ["source": .netbiosSource, "destination": .netbiosDestination],
+    "ident": ["user": .identUser, "system": .identSystem],
+    "finger": ["user": .fingerUser, "host": .fingerHost],
+    "bittorrent": ["info_hash": .bitTorrentHash, "peer": .bitTorrentPeer, "client": .bitTorrentClient],
+    "bittorrent-tracker": ["info_hash": .bitTorrentHash, "peer": .bitTorrentPeer, "client": .bitTorrentClient],
+    "gnutella": ["user_agent": .gnutellaAgent, "search": .gnutellaQuery],
+    "ncp": ["function": .ncpFunction, "user": .ncpUser],
   ]
 
   /// The types whose truth records name every file.
