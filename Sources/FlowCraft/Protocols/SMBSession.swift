@@ -503,6 +503,8 @@ struct SMBSession {
         SPNEGO.answer(answer), status == .success ? SPNEGO.accepted() : [], status,
         flags: kind == .guest ? 1 : isEmpty ? 2 : encrypts ? 4 : 0,
         detail: isEmpty ? nil : "\(ntlm.domain)\\\(name)", last: true, fresh: fresh)
+      let seen = ntlm.expected(isEmpty: isEmpty, accepted: !status.isError)
+      if isEncrypted { out.expectInside(seen) } else { out.expect(seen) }
       out.cover("login.ntlm")
       if kind == .guest && status == .success { out.cover("login.guest") }
       if isEmpty { out.cover("login.anonymous") }
@@ -770,7 +772,7 @@ struct NTLM {
   let key: [UInt8]
   private let clientChallenge: [UInt8]
   private let flags: UInt32
-  private let host: String
+  let host: String
   /// The key that the client chose, if it protects messages with it.
   private let chosen: [UInt8]
 

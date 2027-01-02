@@ -411,6 +411,7 @@ struct LDAPModel: ProtocolModel {
           (SPNEGO.ntlm(login.negotiate), SPNEGO.more(login.challenge)),
           (SPNEGO.answer(login.authenticate(isEmpty: false)), SPNEGO.accepted()),
         ])
+      session.out.expect(login.expected())
       session.out.logKey("NTLM_HASH \(hex(NTLM.hash))")
       session.protection = .ntlm(NTLMProtection(login.sessionKey, seals: seals))
       session.seals = seals

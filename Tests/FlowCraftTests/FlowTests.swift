@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 27330)
-  #expect(hash == 2_891_788_510_934_746_912)
+  #expect(result.packets.count == 26668)
+  #expect(hash == 9_848_591_671_102_266_295)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -200,6 +200,11 @@ private func script(
       "close.AEAD_LIMIT_REACHED", "close.NO_VIABLE_PATH", "loss.retransmission",
       "path.preferred-address", "method.TRACE",
     ])
+  #expect(
+    missing["radius"] == ["message.Disconnect-Request", "message.CoA-Request", "session.tcp", "session.tls"])
+  #expect(missing["radius-accounting"] == [])
+  #expect(missing["snmp"] == ["session.tcp", "session.dtls"])
+  #expect(missing["snmp-trap"] == [])
   #expect(missing["tacacs"] == ["authentication.sendauth", "session.tls"])
   #expect(
     missing["ldap"] == [

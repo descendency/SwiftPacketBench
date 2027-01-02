@@ -24,6 +24,7 @@ from scapy.layers.smb2 import SMB2_Error_Response, SMB2_Header  # noqa: E402
 from scapy.layers.spnego import SPNEGO_negToken  # noqa: E402, F401 (reads the tokens in SMB and LDAP)
 from scapy.config import conf  # noqa: E402
 
+import FlowAccess  # noqa: E402
 import FlowKerberos  # noqa: E402
 import FlowSecrets  # noqa: E402
 from FlowSecrets import need  # noqa: E402
@@ -455,6 +456,7 @@ class Directory:
         if mechanism == b"GSS-SPNEGO":
             if token[:1] == b"\xa1":
                 value = inner(table(inner(inner(token, 0xA1), 0x30))[2], 4)
+                self.items.append(dict(FlowAccess.ntlm_login(self.login, value, True), inside=self.inside))
                 self.login = FlowKerberos.NTLM(self.login, value, bytes.fromhex(secrets(self.log, "NTLM_HASH")[0][0]))
                 return
             kind, ticket = read_offer(token)
@@ -845,6 +847,7 @@ class Share:
             return
         value = inner(table(inner(token, 0xA1, 0x30))[2], 4)
         need(value[:12] == b"NTLMSSP\0\3\0\0\0", "a bad NTLM answer")
+        asked["proof"] = value
 
         def part(place):
             length, _, start = struct.unpack("<HHI", value[place : place + 8])
@@ -1085,10 +1088,12 @@ class Share:
         if status == MORE:
             value = inner(table(inner(body[8:], 0xA1, 0x30))[2], 4)
             need(value[:12] == b"NTLMSSP\0\2\0\0\0", "a bad challenge")
-            self.challenge = value[24:32]
+            self.challenge, self.offered = value[24:32], value
             size, _, start = struct.unpack("<HHI", value[12:20])
             self.users[session] = {"target": wide(value[start : start + size])}
             return
+        if "proof" in asked:
+            self.items.append(dict(FlowAccess.ntlm_login(self.offered, asked["proof"], not status), inside=asked["sealed"]))
         who = self.users.setdefault(session, {})
         who.update(asked.get("who", {}))
         if status:

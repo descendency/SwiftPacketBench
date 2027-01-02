@@ -109,6 +109,11 @@ extension DecodeCoverage {
       for credentials in request.credentials {
         if let (name, password) = credentials.basicCredentials, name == "user", password == "example" { shown.insert("auth.basic") }
         if credentials.bearerToken != nil { shown.insert("auth.bearer") }
+        if let token = credentials.token.flatMap({ Data(base64Encoded: $0) }),
+          case .authenticate(_, .some, _, _, _, _)? = NTLMMessage.parse(SPNEGOToken.parse(token)?.token ?? token)
+        {
+          shown.insert(request.header("Proxy-Authorization") != nil ? "auth.proxy" : "auth.\(credentials.scheme.lowercased())")
+        }
       }
       if let form = request.form(body: exchange.requestBody) {
         if form["comment"] != nil, form["name"]?.text == "example" { shown.insert("form.urlencoded") }

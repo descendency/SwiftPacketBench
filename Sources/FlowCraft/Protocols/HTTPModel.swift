@@ -91,6 +91,7 @@ struct HTTPModel: ProtocolModel {
       ("coding.br", "RFC 7932"), ("coding.zstd", "RFC 8878"),
       ("negotiation", "RFC 9110 section 12"), ("cookies", "RFC 6265"),
       ("auth.basic", "RFC 7617"), ("auth.bearer", "RFC 6750"), ("auth.digest", "RFC 7616"),
+      ("auth.ntlm", "MS-NTHT"), ("auth.negotiate", "RFC 4559"), ("auth.proxy", "MS-NTHT"),
       ("form.urlencoded", "WHATWG URL"), ("form.multipart", "RFC 7578"),
       ("cors.preflight", "WHATWG Fetch"), ("events.stream", "WHATWG HTML"),
       ("websocket", "RFC 6455"), ("webdav", "RFC 4918"),
@@ -288,6 +289,27 @@ struct HTTPModel: ProtocolModel {
     }
     return [0x78, 1] + stored(bytes)
       + [UInt8(b >> 8), UInt8(b & 255), UInt8(a >> 8), UInt8(a & 255)]
+  }
+
+  /// A login with NTLM, which belongs to the connection and takes three requests.
+  private static func login(_ scheme: String, accepted: Bool = true, proxy: Bool = false, _ out: inout ConversationBuilder) {
+    let steps = NTLMSteps(scheme, &out)
+    let (status, ask, answer) =
+      proxy ? (407, "Proxy-Authenticate", "Proxy-Authorization") : (401, "WWW-Authenticate", "Authorization")
+    let target = proxy ? "http://\(host)\(path("page", &out))" : path("intranet", &out)
+    func request(_ token: String?) -> Request {
+      Request(method: "GET", target: target, headers: token.map { [(answer, $0)] } ?? [])
+    }
+    exchange(request(nil), status, [(ask, scheme)], short("sign in"), &out)
+    exchange(request(steps.offer), status, [(ask, steps.challenge)], short("sign in"), &out)
+    if accepted {
+      let result = scheme == "Negotiate" ? [(ask, "Negotiate \(Data(SPNEGO.accepted()).base64EncodedString())")] : []
+      exchange(request(steps.proof), 200, [("Content-Type", "text/html")] + result, short("<p>Welcome</p>"), &out)
+    } else {
+      exchange(request(steps.proof), status, [(ask, scheme)], short("sign in"), &out)
+    }
+    out.cover(proxy ? "auth.proxy" : "auth.\(scheme.lowercased())", "connection.reuse")
+    out.expect(steps.login.expected(accepted: accepted))
   }
 
   // MARK: Cases
@@ -582,6 +604,11 @@ struct HTTPModel: ProtocolModel {
       exchange(
         request, 407, [("Proxy-Authenticate", "Basic realm=\"proxy\"")], short("sign in"), &out)
     },
+    recipe("login.ntlm", 30) { login("NTLM", &$0) },
+    recipe("login.ntlm.refused", 5) { login("NTLM", accepted: false, &$0) },
+    recipe("login.negotiate", 20) { login("Negotiate", &$0) },
+    recipe("login.negotiate.refused", 3) { login("Negotiate", accepted: false, &$0) },
+    recipe("login.proxy", 10) { login("NTLM", proxy: true, &$0) },
     recipe("status.411", 2) { out in
       let request = Request(method: "POST", target: "/form", body: .chunked(Content("a=1")))
       exchange(request, 411, [], short("send a length"), &out)

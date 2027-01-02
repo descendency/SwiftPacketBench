@@ -9,6 +9,7 @@ enum NotDecoding {
 
   private static let sameParser = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
+    "radius-accounting": "radius", "snmp-trap": "snmp",
   ]
 
   private static let table: [String: Set<String>] = [
@@ -25,10 +26,13 @@ enum NotDecoding {
     "ntp": ["poll"],
     "pop3": ["mailbox", "message", "quit", "session"],
     "quic": ["handshake.unanswered", "loss", "close.idle"],
+    "radius": ["exchange"],
     "redis": ["session"],
     "sip": ["call", "transaction"],
     "smb": ["session"],
     "smtp": ["session"],
+    // A message does not name its algorithms, and its lengths are only another way to write them.
+    "snmp": ["exchange", "auth", "privacy", "encoding"],
     "syslog": ["message.fragmented"],
     "tacacs": ["connection"],
     "tls": ["close", "handshake.false-start", "handshake.unanswered"],
