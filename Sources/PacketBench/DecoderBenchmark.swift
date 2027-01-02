@@ -284,6 +284,17 @@ struct DecoderBenchmark {
   private static func keyLog(_ record: ExpectedFlow) -> String { (record.keyLog ?? []).joined(separator: "\n") }
 
   static let decoders: [String: Decoder] = {
+    let managed = Decoder(input: .datagrams) { _ in
+      { tally in
+        { bytes, _ in
+          if let message = SNMPMessage.parse(bytes) {
+            keep(message.pdu?.bindings)
+            tally.messages += 1
+          }
+          return .took(bytes.count)
+        }
+      }
+    }
     struct TLS {
       var session: TLSSessionDecryptor
       var readers = [TLSHandshakeReader(), TLSHandshakeReader()]
@@ -425,6 +436,8 @@ struct DecoderBenchmark {
           }
         }
       },
+      "radius": datagram(.radius, RADIUS.self) { keep($0.attributes.map(\.contents)) },
+      "radius-accounting": datagram(.radius, RADIUS.self) { keep($0.attributes.map(\.contents)) },
       "redis": message { bytes, fromServer in
         guard case .value(_, let count) = fromServer ? RESPFramer.parse(bytes) : RESPFramer.parseCommand(bytes).0
         else { return nil }
@@ -458,6 +471,7 @@ struct DecoderBenchmark {
         let events = $0.receive($1, fromServer: $2)
         return (events.count, events.contains { if case .startTLS = $0 { true } else { false } })
       },
+      "snmp": managed, "snmp-trap": managed,
       "ssh": connection({ SSHConnection(keyLog: .parse(keyLog($0))) }) { ($0.receive($1, fromServer: $2).count, false) },
       "syslog": datagram(.syslog, Syslog.self) { keep($0.contents) },
       "syslog-tcp": message { bytes, _ in

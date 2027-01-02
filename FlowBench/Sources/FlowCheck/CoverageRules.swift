@@ -7,6 +7,7 @@ enum CoverageRules {
 
   private static let twins = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
+    "snmp-trap": "snmp",
   ]
 
   /// The most exact rule, one for the behaviour itself or for its group, and the name that it
@@ -123,6 +124,9 @@ enum CoverageRules {
       "version.1.0": detail("version", ["1.0": "HTTP/1.0"]), "target.origin": target { $0.hasPrefix("/") },
       "target.absolute": target { $0.contains("://") }, "target.asterisk": target { $0 == "*" },
       "target.authority": .test { $0.texts(.request).contains { $0.hasPrefix("CONNECT ") } },
+      "auth.proxy": .test { view in
+        view.records.contains { $0.type == "ntlm" } && view.records.contains { $0.response?.hasPrefix("407") == true }
+      },
       "cookies": any(.httpCookie), "cors.preflight": .test { $0.has(detail: "cors") },
       "conditional.date": .test { !$0.words(.detail("conditional")).isDisjoint(with: ["if-modified-since", "if-unmodified-since"]) },
       "conditional.etag": .test { !$0.words(.detail("conditional")).isDisjoint(with: ["if-none-match", "if-match"]) },
@@ -325,6 +329,30 @@ enum CoverageRules {
       "accounting.status": detail("status", of: "accounting"), "authentication": detail("method"), "authorization": detail("method"),
       "accounting": request(), "body": .left(.encoding), "version": .left(.encoding), "connection": .left(.sequence),
       "authentication.abort": status(.unanswered),
+    ],
+    "radius": [
+      "message": .word([.request, .response]), "login": detail("method", ["mac": "PAP"]), "exchange.unanswered": status(.unanswered),
+      "login.mac": .record { $1.query?.hasPrefix("Access-Request") == true && $1.details["service"] == ["Call-Check"] },
+      "exchange.retransmission": .left(.sequence), "message-authenticator": .record { $1.details["attribute"].contains("Message-Authenticator") },
+      "attribute.user": any(.radiusUser), "attribute.station": any(.radiusStation), "attribute.address": any(.radiusAddress),
+      "attribute.message": any(.radiusMessage), "attribute.vendor": .test { $0.has(detail: "vendor") },
+      "attribute.tunnel": any(.radiusTunnel), "attribute.connect-info": any(.radiusConnectInfo),
+      "attribute.vlan": detail("attribute", ["vlan": "Tunnel-Private-Group-ID"]),
+      "attribute.ipv6-nas": detail("attribute", ["ipv6-nas": "NAS-IPv6-Address"]),
+      "attribute.ipv6-address": detail("attribute", ["ipv6-address": "Framed-IPv6-Address"]),
+    ],
+    "radius-accounting": [
+      "message": .word([.request, .response]), "status": request(), "cause": detail("terminateCause"),
+      "exchange.unanswered": status(.unanswered), "exchange.retransmission": .left(.sequence),
+      "counter.gigawords": detail("attribute", ["gigawords": "Acct-Input-Gigawords"]),
+    ],
+    "snmp": [
+      "version": field(.snmpVersion), "operation": request(), "request.several-names": .record { $1.query?.hasSuffix(" more") == true },
+      "exception": detail("exception"), "error": response(), "value": .left(.encoding), "security": detail("security"),
+      "engine.discovery": detail("report", ["discovery": "usmStatsUnknownEngineIDs"]), "report": detail("report"),
+      "auth": .left(.key), "privacy": .left(.key), "encoding": .left(.encoding), "trap": detail("trap"),
+      "trap.enterprise": .record { $1.details["trap"].contains { $0.hasPrefix("1.3.6.1.4.1.") } },
+      "exchange.unanswered": status(.unanswered), "exchange.retransmission": .left(.sequence),
     ],
     "redis": [
       "command": command(), "error": response(), "request.inline": .left(.encoding),

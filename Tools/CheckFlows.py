@@ -14,6 +14,7 @@ FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and 
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowAccess.py reads RADIUS, SNMP and NTLM logins.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -40,6 +41,7 @@ import dns.message
 import dns.rdatatype
 import h11
 
+import FlowAccess
 import FlowDatabase
 import FlowDevices
 import FlowDirectory
@@ -48,6 +50,8 @@ import FlowQUIC
 import FlowSecrets
 import FlowTCP
 import FlowWeb
+
+FlowDevices.READERS.update(FlowAccess.READERS)
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
 
@@ -315,6 +319,7 @@ def check_http(flow, client, server, marks):
             tunnel = None
     place = 0
     starts = []
+    logins = FlowAccess.WebLogins(flow.truth.get("keyLog", []))
     for number, (request, body, complete, _) in enumerate(requests):
         method, target = request.method.decode(), request.target.decode()
         headers = fields(request.headers)
@@ -347,6 +352,8 @@ def check_http(flow, client, server, marks):
             "outcome": "error" if final.status_code >= 400 else "ok",
             "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
                        if name in headers}})
+        if login := logins.note(seen, headers, answer, final.status_code):
+            transactions.append(login)
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
             transactions.append(FlowWeb.socket_record(target))
@@ -683,6 +690,9 @@ def check_flow(flow, proven):
         if wanted is None:
             check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
         else:
+            if truth.get("scripted") and not any("fields" in item for item in wanted):
+                # A script need not name the fields.
+                items = [{name: item[name] for name in item if name != "fields"} for item in items]
             check(order(items) == order(wanted),
                   f"transactions are {[item for item in items if item not in wanted]}, "
                   f"expected {[item for item in wanted if item not in items]}")

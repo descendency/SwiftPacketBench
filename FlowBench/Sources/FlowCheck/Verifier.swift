@@ -324,6 +324,17 @@ final class Verifier: @unchecked Sendable {
     "coap": ["host": .coapHost, "content_format": .coapContentFormat],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
+    "radius": [
+      "user": .radiusUser, "station": .radiusStation, "framed_addr": .radiusAddress, "tunnel_client": .radiusTunnel,
+      "connect_info": .radiusConnectInfo, "reply_msg": .radiusMessage, "nas": .radiusNAS, "session": .radiusSession,
+    ],
+    "snmp": [
+      "version": .snmpVersion, "community": .snmpCommunity, "user": .snmpUser, "operation": .snmpOperation,
+      "object": .snmpObject, "display_string": .snmpDescription,
+    ],
+    "ntlm": [
+      "user": .ntlmUser, "domain": .ntlmDomain, "host": .ntlmWorkstation, "target": .ntlmTargetName, "server": .ntlmServer,
+    ],
     "tacacs": [
       "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
       "message": .tacacsMessage,
