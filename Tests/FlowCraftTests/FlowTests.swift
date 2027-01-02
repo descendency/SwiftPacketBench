@@ -190,6 +190,8 @@ private func script(
   let dataSets = ["object.85:1", "object.86:1", "object.87:1", "object.88:1"]
   #expect(missing["dnp3"] == dataSets + ["session.tls"])
   #expect(missing["dnp3-udp"] == dataSets)
+  #expect(missing["ocsp"] == ["request.service-locator", "answer.archive-cutoff"])
+  #expect(missing["pe"] == [])
   #expect(
     missing["coap"].map { Set($0) } == [
       "option.Q-Block1", "option.Q-Block2", "session.multicast", "session.dtls", "option.OSCORE",

@@ -255,7 +255,11 @@ extension DecodeCoverage {
         if hasEarly { shown.insert(list.contains { $0.type == 42 } ? "early-data.accepted" : "early-data.rejected") }
         // The client sends all of its streams again.
         if message.refusesEarlyData { web = HTTP3Connection() }
-      case .certificate(_, let list): if !server, list.first?.certificate != nil { shown.insert("certificate.client") }
+      case .certificate(_, let list):
+        if !server, list.first?.certificate != nil { shown.insert("certificate.client") }
+        for item in list.first?.extensions ?? [] {
+          if case .status(let status) = item.content, status.response?.status == 0 { shown.insert("certificate.ocsp-stapling") }
+        }
       case .newSessionTicket: shown.insert("ticket.new")
       case .other: shown.insert("handshake.unread")
       default: break

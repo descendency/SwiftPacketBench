@@ -177,6 +177,7 @@ public enum ProtocolCatalog {
       HTTP2Model(), HTTP2Model(secure: true), QUICModel(),
       RedisModel(), MySQLModel(), PostgresModel(),
       NTPModel(), SyslogModel(), SyslogModel(transport: .tcp), SIPModel(), SIPModel(transport: .tcp), DHCPModel(),
+      OCSPModel(), ProgramModel(),
       RADIUSModel(), RADIUSModel(accounting: true), SNMPModel(), SNMPModel(traps: true),
       BGPModel(), ModbusModel(), CoAPModel(),
       DNP3Model(), DNP3Model(transport: .udp),

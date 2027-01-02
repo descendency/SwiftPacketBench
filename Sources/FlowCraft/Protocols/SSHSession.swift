@@ -39,7 +39,7 @@ struct SSHOptions {
     case failure, partial, banner
   }
   enum Activity {
-    case sftpReadResumed, sftpReadUnordered, sftpWriteResumed, sftpRewrite
+    case sftpReadProgram, sftpReadResumed, sftpReadUnordered, sftpWriteResumed, sftpRewrite
     case shell, exec, failedExec, killed, sftpRead, sftpWrite, sftpList, scp, subsystemRefused
     case localForward, refusedForward, remoteForward, streamForward, agent, x11
     case keepAlive, hostKeys, multiplexed, bulk, ping
@@ -666,7 +666,7 @@ struct SSHSession {
       opened[channel.toClient]?.bytes[0] += 1
       note("shell.keystrokes")
       try close(channel)
-    case .sftpRead, .sftpWrite, .sftpList, .sftpReadResumed, .sftpReadUnordered, .sftpWriteResumed, .sftpRewrite:
+    case .sftpRead, .sftpReadProgram, .sftpWrite, .sftpList, .sftpReadResumed, .sftpReadUnordered, .sftpWriteResumed, .sftpRewrite:
       try transfer(activity)
     case .scp:
       let channel = try open("session")
@@ -807,7 +807,7 @@ struct SSHSession {
       try call(
         17, text("missing"), 101, number(2) + text("No such file") + text(""), ("STAT missing", "No such file", true))
       note("sftp.list", "sftp.error")
-    } else if activity != .sftpRead && activity != .sftpWrite {
+    } else if ![.sftpRead, .sftpReadProgram, .sftpWrite].contains(activity) {
       // A part of the file, or its blocks in another order than usual.
       let reads = activity == .sftpReadResumed || activity == .sftpReadUnordered
       let size = 90_000
@@ -848,25 +848,32 @@ struct SSHSession {
       note(reads ? "sftp.read" : "sftp.write")
       note(activity == .sftpReadUnordered ? "sftp.unordered" : isNew ? "sftp.rewritten" : "sftp.resumed")
     } else {
-      let reads = activity == .sftpRead
-      let size = min(max(1, reads ? out.downSize() : out.upSize()), TLSSession.largestBody)
-      if reads { try call(17, text("data.csv"), 105, attributes, ("STAT data.csv", "OK", false)) }
-      try call(3, text("data.csv") + number(reads ? 1 : 0x1a) + number(0), 102, handle)
+      let isProgram = activity == .sftpReadProgram
+      let reads = activity == .sftpRead || isProgram
+      let name = isProgram ? "tool.exe" : "data.csv"
+      var size = min(max(1, reads ? out.downSize() : out.upSize()), TLSSession.largestBody)
+      let program = WindowsProgram()
+      let content = isProgram ? program.content(size, &out.rng).bytes : fill(0x5a, size)
+      size = content.count
+      if reads { try call(17, text(name), 105, attributes, ("STAT \(name)", "OK", false)) }
+      try call(3, text(name) + number(reads ? 1 : 0x1a) + number(0), 102, handle)
       var place = 0
       while place < size {
         let part = min(32000, size - place)
         let offset = be(UInt64(place))
         if reads {
-          try call(5, handle + offset + number(32000), 103, vector32(fill(0x5a, part)))
+          try call(5, handle + offset + number(32000), 103, vector32(Array(content[place..<place + part])))
         } else {
-          try call(6, handle + offset + vector32(fill(0x5a, part)), 101, done)
+          try call(6, handle + offset + vector32(Array(content[place..<place + part])), 101, done)
         }
         place += part
       }
       try call(4, handle, 101, done)
       var digest = FileDigest()
-      digest.add(Content(fill(0x5a, size)))
-      inside("sftp", "OPEN data.csv", "OK", .ok, [reads ? "received_file" : "sent_file": digest.text(name: "data.csv")!])
+      digest.add(Content(content))
+      var fields = [reads ? "received_file" : "sent_file": digest.text(name: name)!]
+      if isProgram { fields["executable"] = program.truth }
+      inside("sftp", "OPEN \(name)", "OK", .ok, fields)
       if reads { note("sftp.read") } else { note("sftp.write") }
       if !reads {
         try call(18, text("data.csv") + text("old.csv"), 101, done, ("RENAME data.csv old.csv", "OK", false))

@@ -288,6 +288,11 @@ final class Verifier: @unchecked Sendable {
             report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has the file \(file), expected none")
           }
         }
+        for name in ["ocsp", "executable"] where item.fields?[name] == nil {
+          if let seen = Self.field(name, of: twin) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is \(seen), expected none")
+          }
+        }
         if ["smtp", "imap", "pop3"].contains(item.kind) {
           let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"].map { $0.components(separatedBy: ", ").count } ?? 0)
           if twin.files.count != count {
@@ -359,6 +364,8 @@ final class Verifier: @unchecked Sendable {
     case "attachments":
       found.files.filter { $0.name != nil }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
         .joined(separator: ", ")
+    case "ocsp": FileRecords.ocsp(found)
+    case "executable": FileRecords.program(found)
     case "sent_file": file(true, of: found)
     case "received_file": file(false, of: found)
     case "server_name": found.bufferText(.tlsSni)

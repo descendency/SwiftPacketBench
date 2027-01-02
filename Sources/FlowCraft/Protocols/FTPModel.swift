@@ -85,7 +85,7 @@ struct FTPModel: ProtocolModel {
     /// A command that moves data over its own connection.
     mutating func transfer(
       _ command: String, _ content: Content, failure: Failure? = nil, preliminary: String? = nil,
-      final: String = "226 Transfer complete"
+      final: String = "226 Transfer complete", program: String? = nil
     ) throws {
       let upload = ["STOR", "STOU", "APPE"].contains { command.hasPrefix($0) }
       let v6 = out.client.contains(":")
@@ -146,6 +146,7 @@ struct FTPModel: ProtocolModel {
         let name = fields["arg"]
         var fields = [String: String]()
         fields["arg"] = name
+        fields["executable"] = program
         fields[fromServer ? "received_file" : "sent_file"] = digest.text(name: name)
         let opened = ExpectedTransaction(
           "ftp-data", request: name ?? command, response: "\(content.count) bytes", .ok, fields: fields)
@@ -307,6 +308,15 @@ struct FTPModel: ProtocolModel {
         "STOU", session.file(up: true), preliminary: "125 FILE: unique.1",
         final: "250 Transfer complete")
       session.quit()
+    },
+    transfers("program", 10) { session in
+      var program = WindowsProgram()
+      program.tables.insert(.certificates)
+      let size = Int(session.out.number(3000..<200_000))
+      try session.transfer("RETR setup.exe", program.content(size, &session.out.rng), program: program.truth)
+      program.isLibrary = true
+      program.tables = [.exports, .imports]
+      try session.transfer("STOR codec.dll", program.content(size, &session.out.rng), program: program.truth)
     },
     recipe("account", 5) { session in
       session.greet()

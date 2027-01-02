@@ -25,6 +25,7 @@ from scapy.layers.spnego import SPNEGO_negToken  # noqa: E402, F401 (reads the t
 from scapy.config import conf  # noqa: E402
 
 import FlowAccess  # noqa: E402
+import FlowContents  # noqa: E402
 import FlowKerberos  # noqa: E402
 import FlowSecrets  # noqa: E402
 from FlowSecrets import need  # noqa: E402
@@ -1066,7 +1067,9 @@ class Share:
                 self.seen.add("write.truncated")
             if seen and written.first_size:
                 self.seen.add("write.append" if written.parts[0][0] == written.first_size else "write.patched")
-            return {label: file.text() for label, file in (("received_file", read), ("sent_file", written)) if file.text()}
+            found = {label: file.text() for label, file in (("received_file", read), ("sent_file", written)) if file.text()}
+            programs = [FlowContents.program(file.start())[0] for file in (read, written)]
+            return found | ({"executable": "; ".join(filter(None, programs))} if any(programs) else {})
         return {}
 
     def negotiated(self, asked, body):

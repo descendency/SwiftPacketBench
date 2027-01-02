@@ -421,6 +421,9 @@ struct DecoderBenchmark {
         keep(message.control?.variables)
         keep(message.authenticator)
       },
+      // HTTP with the files in it.
+      "ocsp": connection({ _ in FileExchanges() }) { ($0.receive($1, fromServer: $2) { $0.ocsp(at: $1) }, false) },
+      "pe": connection({ _ in FileExchanges() }) { ($0.receive($1, fromServer: $2) { $0.programs(at: $1) }, false) },
       "pop3": connection({ _ in POP3Connection() }) {
         let events = $0.receive($1, fromServer: $2)
         return (events.count, events.contains { if case .startTLS = $0 { true } else { false } })

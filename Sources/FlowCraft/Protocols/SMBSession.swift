@@ -137,6 +137,8 @@ struct SMBSession {
   }
   private var moved: [[UInt8]: Moved] = [:]
   private var opened: [UInt8] = []
+  /// What the Windows programs say that a case moves.
+  var programs: [[UInt8]: String] = [:]
   private mutating func noteFile(_ call: Call) -> [String: String] {
     guard let handle = call.file else { return [:] }
     let file = handle == Self.any ? opened : handle
@@ -155,6 +157,7 @@ struct SMBSession {
       var fields = [String: String]()
       fields["received_file"] = file.read.text
       fields["sent_file"] = file.written.text
+      fields["executable"] = programs.removeValue(forKey: handle == Self.any ? opened : handle)
       return fields
     default: break
     }

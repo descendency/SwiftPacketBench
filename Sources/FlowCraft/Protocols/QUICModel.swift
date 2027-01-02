@@ -60,7 +60,7 @@ struct QUICModel: ProtocolModel {
     "RFC 9001":
       "keys.aes-128-gcm keys.aes-256-gcm keys.chacha20 key-update handshake.full handshake.resumed "
       + "handshake.hello-retry handshake.unanswered early-data.accepted early-data.rejected certificate.client "
-      + "ticket.new alert.handshake_failure alert.no_application_protocol alert.bad_certificate",
+      + "certificate.ocsp-stapling ticket.new alert.handshake_failure alert.no_application_protocol alert.bad_certificate",
     "RFC 8446 section 4.2.7": "group.x25519 group.secp256r1 group.secp384r1 group.x25519-mlkem768",
     "RFC 9002": "loss.probe loss.retransmission", "RFC 9000 section 9": "path.new-id path.rebinding path.migration path.preferred-address",
     "RFC 9114": "application.h3 stream.concurrent stream.cancelled stream.refused stream.early-answer connection.shutdown",
@@ -142,6 +142,7 @@ struct QUICModel: ProtocolModel {
     handshake("hello-retry", 5, { options, _ in (options.helloRetry, options.group) = (true, .p256) }),
     handshake("hello-retry-384", 5, { options, _ in (options.helloRetry, options.group) = (true, .p384) }),
     handshake("client-certificate", 10, { options, _ in options.clientCertificate = true }),
+    handshake("stapled", 10, { options, _ in options.stapled = true }),
     handshake("unanswered", 30, { options, _ in options.silent = true }),
     refusal("CONNECTION_REFUSED", 2), refusal("APPLICATION_ERROR", 12), refusal("handshake_failure", 0x128),
     refusal("no_application_protocol", 0x178) { options, _ in options.alpn = "h3-29" },

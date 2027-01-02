@@ -11,6 +11,7 @@ PyMySQL and aiocoap.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
+FlowContents.py reads Windows programs and OCSP messages.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP. FlowIndustrial.py reads DNP3.
@@ -50,6 +51,7 @@ import FlowLines
 import FlowQUIC
 import FlowSecrets
 import FlowTCP
+import FlowContents
 import FlowWeb
 
 FlowDevices.READERS.update(FlowAccess.READERS)
@@ -353,6 +355,8 @@ def check_http(flow, client, server, marks):
             "outcome": "error" if final.status_code >= 400 else "ok",
             "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
                        if name in headers}})
+        transactions[-1]["fields"] |= FlowContents.exchange(
+            seen, number, method, target, headers, body, final.status_code, answer, payload)
         if login := logins.note(seen, headers, answer, final.status_code):
             transactions.append(login)
         if final.status_code == 101:
@@ -680,6 +684,9 @@ def check_flow(flow, proven):
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("ocsp", "pe") and client:
+        kind = truth["protocol"]
+        seen, found = check_http(flow, client, server, marks)
     elif "http" in kinds:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
@@ -691,6 +698,9 @@ def check_flow(flow, proven):
         check(not truth["behaviours"], "behaviours without a transaction")
         return "transport only"
     found, opened = FlowSecrets.views(found)
+    if not truth.get("protocol") and not any("fields" in item for item in truth["transactions"]):
+        # The author of a script may leave out the fields.
+        found, opened = ([{name: item[name] for name in item if name != "fields"} for item in items] for items in (found, opened))
     for items, wanted in ((found, truth["transactions"]), (opened, truth.get("decrypted"))):
         if wanted is None:
             check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
