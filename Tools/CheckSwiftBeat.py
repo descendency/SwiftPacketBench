@@ -58,9 +58,9 @@ def key(row):
         row["proto"], row["id.orig_h"], row["id.orig_p"], row["id.resp_h"], row["id.resp_p"])
 
 
-def link_layer(flow, side, late):
+def link_layer(flow, side, late, after=None):
     """IP bytes of one side. Zeek takes them from the IP header, without the Ethernet header."""
-    total, after = flow[side], flow[late]
+    total, after = flow[side], after or flow[late]
     packets = total["packets"] - after["packets"]
     return total["frameBytes"] - after["frameBytes"] - 14 * packets - 20 * joined(total)
 
@@ -76,6 +76,23 @@ def joined(total):
     return total.get("laterFragments", 0)
 
 
+def counted(after, late, name, flow, row):
+    """What `conn.log` may leave out of one side after the second FIN: nothing if one packet follows it."""
+    nothing = {field: 0 for field in after[late]}
+    if sum(side["packets"] for side in after.values()) < 2:
+        return nothing
+    side = flow["fromClient" if name == "orig" else "fromServer"]
+    left = side["packets"] - joined(side) - row.get(f"{name}_pkts", 0)
+    if not 0 < left <= after[late]["packets"]:
+        return nothing
+    if left == after[late]["packets"]:
+        return after[late]
+    # Which ones does not show, so the size is only known roughly.
+    size = link_layer(flow, "fromClient" if name == "orig" else "fromServer", late, nothing) - row[f"{name}_ip_bytes"]
+    sizes = range(40 * left, after[late]["frameBytes"])
+    return nothing | {"packets": left, "frameBytes": size + 14 * left if size in sizes else 0}
+
+
 def check_connection(flow, records, has_keys, row, differences):
     udp = flow["transport"] == "udp"
     state = ("SF" if flow["fromServer"]["packets"] else "S0") if udp else STATES[flow["ending"]]
@@ -84,6 +101,11 @@ def check_connection(flow, records, has_keys, row, differences):
     path = flow.get("path")
     if path:
         expected["missed_bytes"] = missing(flow)
+    # A connection ends with the acknowledgment of the last FIN. What follows that is not counted.
+    after = {"clientAfterClose": flow["clientAfterClose"], "serverAfterClose": flow["serverAfterClose"]}
+    if flow["ending"].startswith("closed") and not udp:
+        for name, late in (("orig", "clientAfterClose"), ("resp", "serverAfterClose")):
+            flow[late] = counted(after, late, name, flow, row)
     for name, side, late in (("orig", "fromClient", "clientAfterClose"),
                              ("resp", "fromServer", "serverAfterClose")):
         for field, total in (("bytes", "payloadBytes"), ("pkts", "packets")):
