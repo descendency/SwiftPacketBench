@@ -41,7 +41,10 @@
           "kind": "http",
           "request": "GET /exact",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {
+            "host": "test"
+          }
         }
       ]
     },

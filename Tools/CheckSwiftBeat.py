@@ -27,7 +27,8 @@ STATES = {
 COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
-    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp")} | {
+    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp",
+                            "telnet", "rlogin", "rsh", "portmapper", "mount", "nfs", "rpc")} | {
     f"{first}-{second}": f"{first}_{second}"
     for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.

@@ -14,6 +14,7 @@ FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and 
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowRemote.py reads Telnet, rlogin, rsh, the port mapper, MOUNT and NFS.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -45,6 +46,7 @@ import FlowDevices
 import FlowDirectory
 import FlowLines
 import FlowQUIC
+import FlowRemote
 import FlowSecrets
 import FlowTCP
 import FlowWeb
@@ -665,6 +667,9 @@ def check_flow(flow, proven):
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]
         seen, found = FlowDevices.check_device(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowRemote.CHECKS and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRemote.check_remote(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
@@ -740,7 +745,7 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "4400"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "6000"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
             "loss": ["--profile", root / "flows-loss.json", "--count", "4000",

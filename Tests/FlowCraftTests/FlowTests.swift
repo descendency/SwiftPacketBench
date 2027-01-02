@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 27330)
-  #expect(hash == 2_891_788_510_934_746_912)
+  #expect(result.packets.count == 3394)
+  #expect(hash == 7_755_257_740_777_013_289)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -125,7 +125,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 4400)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 6000, seed: 2)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -201,6 +201,12 @@ private func script(
       "path.preferred-address", "method.TRACE",
     ])
   #expect(missing["tacacs"] == ["authentication.sendauth", "session.tls"])
+  #expect(
+    missing["telnet"] == [
+      "authentication.srp", "option.line-mode", "option.tn3270e", "session.starttls", "session.implicit-tls",
+    ])
+  #expect(missing["nfs"] == ["operation.LAYOUTGET", "session.callback", "operation.GETXATTR"])
+  for name in ["rlogin", "rsh", "portmapper", "portmapper-tcp", "mount", "nfs-udp"] { #expect(missing[name] == []) }
   #expect(
     missing["ldap"] == [
       "operation.transaction", "filter.absolute-true", "session.implicit-tls", "extended.cancel",

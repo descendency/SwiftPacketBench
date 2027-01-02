@@ -222,7 +222,7 @@ struct DecoderBenchmark {
   }
 
   /// A decoder that keeps incomplete messages itself. `receive` also tells if TLS begins.
-  private static func connection<C>(
+  static func connection<C>(
     _ make: @escaping @Sendable (ExpectedFlow) -> C,
     _ receive: @escaping @Sendable (inout C, Data, Bool) -> (messages: Int, startsTLS: Bool)
   ) -> Decoder {
@@ -240,7 +240,7 @@ struct DecoderBenchmark {
   }
 
   /// A decoder without a state, which returns the size of the message at the start of the bytes.
-  private static func message(_ parse: @escaping @Sendable (Data, Bool) -> Int?) -> Decoder {
+  static func message(_ parse: @escaping @Sendable (Data, Bool) -> Int?) -> Decoder {
     Decoder { _ in
       { tally in
         { bytes, fromServer in
@@ -279,7 +279,7 @@ struct DecoderBenchmark {
     keep(message.sequence)
   }
   /// Keeps the optimizer from dropping a value that nobody reads.
-  @inline(never) private static func keep<T>(_ value: T) { withExtendedLifetime(value) {} }
+  @inline(never) static func keep<T>(_ value: T) { withExtendedLifetime(value) {} }
 
   private static func keyLog(_ record: ExpectedFlow) -> String { (record.keyLog ?? []).joined(separator: "\n") }
 
@@ -487,7 +487,7 @@ struct DecoderBenchmark {
         }
         return (found, false)
       },
-    ]
+    ].merging(remote) { $1 }
   }()
 }
 

@@ -7,6 +7,7 @@ enum CoverageRules {
 
   private static let twins = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
+    "portmapper-tcp": "portmapper", "nfs-udp": "nfs",
   ]
 
   /// The most exact rule, one for the behaviour itself or for its group, and the name that it
@@ -42,24 +43,24 @@ enum CoverageRules {
     "quic": ["application.h3", "close.idle", "h3.MAX_PUSH_ID", "setting.unknown", "stream.push"],
   ]
 
-  private static func field(_ field: TransactionField, _ names: [String: String] = [:]) -> CoverageRule {
+  static func field(_ field: TransactionField, _ names: [String: String] = [:]) -> CoverageRule {
     .word([.field(field)], names)
   }
-  private static func detail(_ name: String, _ names: [String: String] = [:]) -> CoverageRule {
+  static func detail(_ name: String, _ names: [String: String] = [:]) -> CoverageRule {
     .word([.detail(name)], names)
   }
   /// A detail of the records whose request starts with a word.
   private static func detail(_ name: String, of start: String) -> CoverageRule {
     .record { $1.query?.hasPrefix(start) == true && $1.details[name].contains($0) }
   }
-  private static func request(_ names: [String: String] = [:]) -> CoverageRule { .word([.request], names) }
-  private static func response(_ names: [String: String] = [:]) -> CoverageRule { .word([.response], names) }
+  static func request(_ names: [String: String] = [:]) -> CoverageRule { .word([.request], names) }
+  static func response(_ names: [String: String] = [:]) -> CoverageRule { .word([.response], names) }
   /// A field with any value.
-  private static func any(_ field: TransactionField) -> CoverageRule { .test { $0.has(field) } }
-  private static func status(_ status: SwiftFlowCore.Transaction.Status) -> CoverageRule {
+  static func any(_ field: TransactionField) -> CoverageRule { .test { $0.has(field) } }
+  static func status(_ status: SwiftFlowCore.Transaction.Status) -> CoverageRule {
     .test { $0.records.contains { $0.status == status } }
   }
-  private static func says(_ place: RecordView.Place, _ text: String) -> CoverageRule {
+  static func says(_ place: RecordView.Place, _ text: String) -> CoverageRule {
     .test { $0.texts(place).contains { $0.contains(text) } }
   }
 
@@ -116,7 +117,7 @@ enum CoverageRules {
     "websocket": .record { $1.type == "websocket" },
   ]
 
-  private static let table: [String: Rules] = [
+  private static let table: [String: Rules] = remote.merging([
     "http": [
       "method": request(), "status": response(), "connection": .left(.sequence), "chunk": .left(.encoding),
       "body": .left(.encoding), "status.100": detail("interim"), "status.103": detail("interim"),
@@ -463,5 +464,5 @@ enum CoverageRules {
         "cbor": "application/cbor", "senml+json": "application/senml+json", "senml+cbor": "application/senml+cbor",
       ]),
     ],
-  ]
+  ]) { $1 }
 }
