@@ -148,10 +148,11 @@ def check_radius(flow, log):
         again = scapy.layers.radius.Radius(data)
         need((again.code, again.id, again.len) == (code, number, size) and bytes(again) == data, "Scapy differs")
         values = attributes(data[20:])
-        # Scapy joins the parts of an EAP packet.
-        whole = b"".join(value for kind, value in values if kind == 79)
-        joined = [(kind, value) for kind, value in values if kind != 79] + ([(79, whole)] if whole else [])
-        need(sorted((part.type, bytes(part)[2:]) for part in again.attributes) == sorted(joined), "Scapy differs")
+        # Scapy joins the parts of an EAP packet, but not always.
+        def joined(pairs):
+            whole = b"".join(value for kind, value in pairs if kind == 79)
+            return sorted([pair for pair in pairs if pair[0] != 79] + ([(79, whole)] if whole else []))
+        need(joined([(part.type, bytes(part)[2:]) for part in again.attributes]) == joined(values), "Scapy differs")
         table = dict(values)
         seen.add("message." + CODES[code])
         if not side:

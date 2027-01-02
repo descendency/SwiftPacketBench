@@ -24,6 +24,7 @@ Every behaviour that a flow claims must be visible in its bytes.
 
 import base64
 import collections
+import concurrent.futures
 import filecmp
 import gzip
 import hashlib
@@ -778,18 +779,23 @@ def examples(bench):
                      "--script", root / "flows-loss-script.json"],
             "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],
         }
-        for run, options in runs.items():
-            pairs = []
-            for copy in "ab":
-                capture, truth = folder / f"{run}{copy}.pcap", folder / f"{run}{copy}.jsonl"
-                subprocess.run([bench, "flows", *options, "--truth", truth, capture], check=True,
-                               stdout=subprocess.DEVNULL)
-                pairs.append((capture, truth))
-            check(all(filecmp.cmp(a, b, shallow=False) for a, b in zip(*pairs)),
-                  "the same seed gave different files")
-            print(f"{run}: " + "\n".join(verify(*pairs[0])))
-            if run == "small":
-                print(damage(*pairs[0], folder))
+        with concurrent.futures.ProcessPoolExecutor(len(runs)) as pool:
+            for text in pool.map(example, *zip(*[(bench, folder, run, options) for run, options in runs.items()])):
+                print(text)
+
+
+def example(bench, folder, run, options):
+    """Generate one example twice and check it. Examples run at the same time."""
+    pairs = []
+    for copy in "ab":
+        capture, truth = folder / f"{run}{copy}.pcap", folder / f"{run}{copy}.jsonl"
+        subprocess.run([bench, "flows", *options, "--truth", truth, capture], check=True,
+                       stdout=subprocess.DEVNULL)
+        pairs.append((capture, truth))
+    check(all(filecmp.cmp(a, b, shallow=False) for a, b in zip(*pairs)),
+          "the same seed gave different files")
+    text = f"{run}: " + "\n".join(verify(*pairs[0]))
+    return text + "\n" + damage(*pairs[0], folder) if run == "small" else text
 
 
 def main():
