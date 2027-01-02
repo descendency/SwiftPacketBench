@@ -103,16 +103,21 @@ def check_connection(flow, records, has_keys, row, differences):
         differences.add("conn.log duration", flow, end - flow["firstMicrosecond"], row.get("duration"))
     if missing(flow):
         return
-    # The last protocol names the service, such as TLS after STARTTLS.
-    kinds = [item["kind"] for item in records]
-    service = "ssl" if "tls" in kinds else kinds[-1] if kinds else None
-    # With keys it is what is inside, if anything is.
-    inner = [kind for kind in kinds if kind not in ("tls", "quic") and not kind.startswith(("ssh-", "sftp"))]
-    if has_keys and "tls" in kinds and inner:
-        # A data connection of FTP can close before its command names it.
-        service = "ssl" if inner[-1] == "ftp-data" else inner[-1]
-    if service and row.get("service") != service:
-        differences.add("conn.log service", flow, service, row.get("service"))
+    # Every protocol names a service, such as SMTP and then TLS after STARTTLS.
+    names = ["ssl" if item["kind"] == "tls" else "ssh" if item["kind"].startswith("ssh-") else item["kind"]
+             for item in records]
+    # TLS comes first, unless the protocol began without it.
+    if "ssl" in names and names[0] in ("http2", "http"):
+        names.insert(0, "ssl")
+    # A database that switches to TLS at once has no record of its own without keys.
+    if names and names[0] == "ssl":
+        outer = {"mysql": "mysql", "postgres": "pgsql"}.get(flow["name"])
+        names[:0] = [outer] if outer else []
+    # What a data connection of FTP is for is known before its first byte.
+    names.sort(key=lambda name: name != "ftp-data")
+    services = ",".join(dict.fromkeys(names))
+    if services and row.get("service") != services:
+        differences.add("conn.log service", flow, services, row.get("service"))
 
 
 def check_move(flow, moved, row, first, differences):
