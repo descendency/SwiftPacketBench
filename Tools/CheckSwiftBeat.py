@@ -127,8 +127,8 @@ def check_connection(flow, records, has_keys, row, differences):
         return
     # Every protocol names a service, such as SMTP and then TLS after STARTTLS.
     names = ["ssl" if item["kind"] == "tls" else "ssh" if item["kind"].startswith("ssh-") else item["kind"]
-             for item in records if (item["kind"], item["outcome"]) != ("rdpeudp", "unanswered")]
-    # A handshake of RDP over UDP needs its answer to be one. TLS comes first, unless the protocol began without it.
+             for item in records if item["kind"] not in ("rdp", "rdpeudp") or item["outcome"] != "unanswered"]
+    # RDP needs an answer to be a service. TLS comes first, unless the protocol began without it.
     if "ssl" in names and names[0] in ("http2", "http"):
         names.insert(0, "ssl")
     # A database that switches to TLS at once has no record of its own without keys.
