@@ -252,6 +252,25 @@ struct DecoderBenchmark {
     }
   }
 
+  /// The frames in a stream or a datagram, and the objects of the messages that they make.
+  private static func dnp3(_ input: Decoder.Input) -> Decoder {
+    Decoder(input: input) { _ in
+      { tally in
+        var sides = [DNP3Reassembler(), DNP3Reassembler()]
+        return { bytes, fromServer in
+          var read = 0
+          while case .frame(let frame) = DNP3Frame.parse(bytes.dropFirst(read)) {
+            read += frame.bytesConsumed
+            tally.messages += 1
+            if let message = sides[fromServer ? 1 : 0].add(frame) { keep(message.objects) }
+            if input == .stream { break }
+          }
+          return read > 0 ? .took(read) : .incomplete
+        }
+      }
+    }
+  }
+
   /// A datagram, with the values that its layer gives on request.
   private static func datagram<L: Layer>(
     _ type: LayerType, _: L.Type, _ contents: @escaping @Sendable (L) -> Void
@@ -370,6 +389,7 @@ struct DecoderBenchmark {
           }
         }
       },
+      "dnp3": dnp3(.stream), "dnp3-udp": dnp3(.datagrams),
       "modbus": message { bytes, fromServer in
         guard let message = ModbusTCPMessage.parse(bytes) else { return nil }
         keep(message.body(isRequest: !fromServer))

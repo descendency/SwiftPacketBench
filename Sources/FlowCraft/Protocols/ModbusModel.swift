@@ -34,6 +34,7 @@ struct ModbusModel: ProtocolModel {
     "Modbus Messaging on TCP/IP 1.0b section 4":
       "session.outstanding session.out-of-order session.gateway session.unanswered session.split "
       + "session.combined",
+    "Modbus Application Protocol 1.1b3 section 4.3": "registers.changed registers.written",
     "Modbus/TCP Security 3.6": "session.tls",
   ])
 
@@ -112,6 +113,11 @@ struct ModbusModel: ProtocolModel {
     return Exchange([function] + be(start) + be(UInt16(count)), [function, UInt8(size)] + values, unit: unit, &out)
   }
 
+  /// A read of holding registers with known values.
+  private static func holding(_ start: UInt16, _ values: [UInt16], _ out: inout ConversationBuilder) {
+    run([3] + be(start) + be(UInt16(values.count)), [3, UInt8(values.count * 2)] + values.flatMap { be($0) }, &out)
+  }
+
   private static func diagnostic(
     _ code: UInt16, _ name: String, _ weight: UInt64 = 2, data: UInt16 = 0, counts: Bool = false
   )
@@ -151,6 +157,35 @@ struct ModbusModel: ProtocolModel {
     Recipe("read.coils", 120, ends: false) { read(1, 2000, &$0).run(&$0) },
     Recipe("read.inputs", 100, ends: false) { read(2, 2000, &$0).run(&$0) },
     Recipe("read.holding", 400, ends: false) { read(3, 125, &$0).run(&$0) },
+    Recipe("poll.registers", 60, ends: false) { out in
+      // Measured values that drift from read to read, next to settings that stay.
+      let start = UInt16(out.number(0..<9000))
+      var values = (0..<out.number(4..<30)).map { _ in UInt16(out.number(0..<4000)) }
+      for turn in 0..<out.number(3..<7) {
+        holding(start, values, &out)
+        // The second read finds another value for certain, and the later ones do so sometimes.
+        for index in values.indices where index % 2 == 0 && (turn == 0 || out.number(0..<3) == 0) {
+          values[index] = (values[index] &+ UInt16(out.number(1..<20))) % 4000
+        }
+      }
+      out.cover("registers.changed")
+    },
+    Recipe("write.checked", 20, ends: false) { out in
+      // A new setting, with a read before and after it.
+      let start = UInt16(out.number(0..<9000))
+      var values = (0..<out.number(2..<9)).map { _ in UInt16(out.number(0..<4000)) }
+      holding(start, values, &out)
+      let index = Int(out.number(0..<UInt64(values.count)))
+      values[index] += UInt16(out.number(1..<500))
+      let body = [6] + be(start + UInt16(index)) + be(values[index])
+      run(body, body, &out)
+      holding(start, values, &out)
+      for index in values.indices { values[index] += 1 }
+      let head = [16] + be(start) + be(UInt16(values.count))
+      run(head + [UInt8(values.count * 2)] + values.flatMap { be($0) }, head, &out)
+      holding(start, values, &out)
+      out.cover("registers.changed", "registers.written")
+    },
     Recipe("read.input-registers", 250, ends: false) { read(4, 125, &$0).run(&$0) },
     Recipe("read.gateway", 60, ends: false) { out in
       let unit = UInt8(out.number(1..<248))

@@ -323,6 +323,7 @@ final class Verifier: @unchecked Sendable {
     ],
     "coap": ["host": .coapHost, "content_format": .coapContentFormat],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
+    "dnp3": ["function": .dnp3Function, "master": .dnp3Master, "outstation": .dnp3Outstation],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
     "radius": [
       "user": .radiusUser, "station": .radiusStation, "framed_addr": .radiusAddress, "tunnel_client": .radiusTunnel,

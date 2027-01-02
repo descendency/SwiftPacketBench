@@ -178,7 +178,9 @@ public enum ProtocolCatalog {
       RedisModel(), MySQLModel(), PostgresModel(),
       NTPModel(), SyslogModel(), SyslogModel(transport: .tcp), SIPModel(), SIPModel(transport: .tcp), DHCPModel(),
       RADIUSModel(), RADIUSModel(accounting: true), SNMPModel(), SNMPModel(traps: true),
-      BGPModel(), ModbusModel(), CoAPModel(), OpaqueModel(), OpaqueModel(transport: .udp)]
+      BGPModel(), ModbusModel(), CoAPModel(),
+      DNP3Model(), DNP3Model(transport: .udp),
+      OpaqueModel(), OpaqueModel(transport: .udp)]
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })
 

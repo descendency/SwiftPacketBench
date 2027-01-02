@@ -8,6 +8,7 @@ enum CoverageRules {
   private static let twins = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
     "snmp-trap": "snmp",
+    "dnp3-udp": "dnp3",
   ]
 
   /// The most exact rule, one for the behaviour itself or for its group, and the name that it
@@ -31,7 +32,7 @@ enum CoverageRules {
   }
   private static let loose: [String: Set<String>] = [
     "bgp": ["path", "family", "capability"], "sip": ["auth", "event", "registration"], "dhcp": ["exchange.unanswered"],
-    "modbus": ["diagnostic.restart"], "mysql": ["sql", "reply.rows", "reply.empty", "login.mysql_native_password"],
+    "modbus": ["diagnostic.restart", "registers"], "mysql": ["sql", "reply.rows", "reply.empty", "login.mysql_native_password"],
     "postgres": ["query.skipped", "session.dropped"], "http": ["conditional.etag", "cookies", "expect.continue", "range.single"],
     "smtp": ["content.text", "content.alternative", "code.220", "code.554", "extension.size"],
     "pop3": ["content.text", "content.alternative"],
@@ -72,6 +73,17 @@ enum CoverageRules {
   }
   private static func dnsAnswers(_ accept: @escaping @Sendable ([String], SwiftFlowCore.Transaction) -> Bool) -> CoverageRule {
     .test { $0.records.contains { $0.response != nil && accept($0.dnsAnswers.map(\.typeName), $0) } }
+  }
+  /// Whether a holding register of Modbus has another value than when it was read before.
+  private static func hasNewValues(_ records: [SwiftFlowCore.Transaction]) -> Bool {
+    var known = [Int: Substring]()
+    for record in records.sorted(by: { $0.start < $1.start }) {
+      guard let first = record.fact("register").flatMap({ Int($0) }), let values = record.fact("values") else { continue }
+      for (number, value) in zip(first..., values.split(separator: ",")) {
+        if let old = known.updateValue(value, forKey: number), old != value { return true }
+      }
+    }
+    return false
   }
   /// The first word of a request.
   private static func command(_ accepts: (@Sendable (String) -> Bool)? = nil) -> CoverageRule {
@@ -478,6 +490,16 @@ enum CoverageRules {
         "bus-overruns": "Return Bus Character Overrun Count", "clear-overrun": "Clear Overrun Counter",
       ]), "exception": response(), "session": .left(.sequence),
       "session.unanswered": status(.unanswered), "interface.canopen": detail("interface", ["canopen": "CANopen"]),
+      "registers.changed": .test { hasNewValues($0.records) }, "registers.written": .left(.sequence),
+    ],
+    // Its objects, indications and commands are details with the same names.
+    "dnp3": [
+      "function": .record { value, record in record.facts.contains { $0["function"] == value } },
+      "function.unknown": .test { $0.texts(.field(.dnp3Function)).contains { $0.hasPrefix("FUNCTION_") } },
+      "function.CONFIRM": .left(.sequence), "status": response(), "qualifier": .left(.encoding), "link": .left(.sequence),
+      "message": .left(.encoding), "session": .left(.sequence), "session.unanswered": status(.unanswered),
+      "session.broadcast": .test { $0.texts(.field(.dnp3Outstation)).contains { Int($0)! >= 0xfffd } },
+      "session.several-stations": .test { Set($0.texts(.field(.dnp3Outstation)).filter { Int($0)! < 0xfffd }).count > 1 },
     ],
     "coap": [
       "method": request(), "code": response(), "option.Uri-Host": any(.coapHost), "token": .left(.encoding),

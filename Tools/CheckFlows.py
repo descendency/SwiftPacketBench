@@ -13,7 +13,7 @@ Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dns
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
-FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP. FlowIndustrial.py reads DNP3.
 FlowAccess.py reads RADIUS, SNMP and NTLM logins.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
@@ -45,6 +45,7 @@ import FlowAccess
 import FlowDatabase
 import FlowDevices
 import FlowDirectory
+import FlowIndustrial
 import FlowLines
 import FlowQUIC
 import FlowSecrets
@@ -672,6 +673,10 @@ def check_flow(flow, proven):
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]
         seen, found = FlowDevices.check_device(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowIndustrial.READERS and (
+            client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowIndustrial.check_industrial(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
