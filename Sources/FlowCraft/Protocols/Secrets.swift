@@ -153,3 +153,57 @@ struct FileDigest: Sendable {
     return ([hex(Array(hash.finalize())), "\(count)"] + [name].compactMap { $0 }).joined(separator: " ")
   }
 }
+
+/// A file of which any part may be moved, in any order and more than once.
+struct MovedFile: Sendable {
+  let name: String
+  /// How large it is, as the server says.
+  var size = 0
+  private var parts: [(place: Int, content: Content)] = []
+  /// The hash while every part follows the one before it.
+  private var digest: FileDigest? = FileDigest()
+
+  init(name: String, size: Int = 0) { (self.name, self.size) = (name, size) }
+
+  mutating func add(_ content: Content, at place: Int) {
+    if digest?.count == place { digest!.add(content) } else { digest = nil }
+    parts.append((place, content))
+  }
+  /// Cuts the file, or makes it longer.
+  mutating func resize(_ size: Int) {
+    self.size = size
+    for index in parts.indices {
+      let (place, content) = parts[index]
+      guard place + content.count > size else { continue }
+      digest = nil
+      var bytes = [UInt8]()
+      if size > place { content.copy(from: 0, count: size - place, to: &bytes) }
+      parts[index].content = Content(bytes)
+    }
+  }
+
+  /// What a monitor should report: the hash if it saw everything, the size, and the name. The size of a
+  /// file that was moved in part has the number of bytes that were moved in front.
+  var text: String? {
+    var seen = 0
+    var end = 0
+    for part in parts.sorted(by: { $0.place < $1.place }) where !part.content.parts.isEmpty {
+      seen += max(0, part.place + part.content.count - max(end, part.place))
+      end = max(end, part.place + part.content.count)
+    }
+    guard seen > 0 else { return nil }
+    let total = max(size, end)
+    let name = name.isEmpty ? "" : " \(name)"
+    guard seen == total else { return "- \(seen)/\(total)\(name)" }
+    if let digest { return digest.text()! + name }
+    var bytes = [UInt8](repeating: 0, count: total)
+    for part in parts {
+      var piece = [UInt8]()
+      part.content.copy(from: 0, count: part.content.count, to: &piece)
+      bytes.replaceSubrange(part.place..<part.place + piece.count, with: piece)
+    }
+    var whole = FileDigest()
+    whole.add(Content(bytes))
+    return whole.text()! + name
+  }
+}

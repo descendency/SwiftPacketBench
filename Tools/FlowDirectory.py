@@ -24,6 +24,7 @@ from scapy.layers.smb2 import SMB2_Error_Response, SMB2_Header  # noqa: E402
 from scapy.layers.spnego import SPNEGO_negToken  # noqa: E402, F401 (reads the tokens in SMB and LDAP)
 from scapy.config import conf  # noqa: E402
 
+import FlowKerberos  # noqa: E402
 import FlowSecrets  # noqa: E402
 from FlowSecrets import need  # noqa: E402
 
@@ -312,8 +313,10 @@ class Directory:
         self.seen, self.items = set(), []
         self.waiting = {}
         self.user = None
-        self.signed = None
-        self.sealed = self.inside = self.upgraded = False
+        # What a login agreed on for later messages, and the login so far.
+        self.protection = self.login = None
+        self.layer = None
+        self.inside = self.upgraded = False
         self.last = 0
         self.scram = []
 
@@ -331,25 +334,20 @@ class Directory:
             buffers[side] += data
             while True:
                 data = buffers[side]
-                if self.sealed or self.signed:
+                if self.protection:
                     size = 4 + struct.unpack("!I", data[:4])[0] if len(data) >= 4 else None
                 else:
                     size = frame_size(data)
                 if size is None or len(data) < size:
                     break
                 buffers[side] = data[size:]
-                if self.sealed:
-                    # A wrap token of RFC 4121 with sealing.
-                    need(data[4:6] == b"\5\4" and data[6] & 2 and (data[6] & 1) == side, "a bad seal")
-                    self.seen.add("session.sealed")
-                elif self.signed:
-                    # A wrap token without sealing. A checksum of twelve bytes follows the message.
-                    need(data[4:12] == bytes((5, 4, side, 0xFF, 0, 12, 0, 0)), "a bad signature")
-                    need(int.from_bytes(data[12:20], "big") == self.signed[side], "a lost signed message")
-                    self.signed[side] += 1
-                    self.seen.add("session.signed")
-                    need(frame_size(data[20:size]) == size - 32, "a bad signed message")
-                    self.message(side, data[20:size - 12])
+                if self.protection:
+                    plain, sealed = self.protection.open(side, data[4:size])
+                    need(frame_size(plain) == len(plain), "a bad protected message")
+                    self.seen.add("session.sealed" if sealed else "session.signed")
+                    self.seen.add("cipher." + self.protection.name)
+                    self.inside = sealed
+                    self.message(side, plain)
                 else:
                     self.message(side, data[:size])
             if self.upgraded:
@@ -391,7 +389,7 @@ class Directory:
         """Whether Scapy 2.8 has a layer for the message. It has none for the rest, or a wrong one."""
         if len(parts) == 3 and any(len(split(value)) < 2 for _, value in split(parts[2][1])):
             return False
-        if tag == 0x60 and b"\x04\x20\5\4\0\xff" in parts[1][1]:
+        if tag == 0x60 and (b"\6GSSAPI\x04" in parts[1][1] and b"\5\4" in parts[1][1][12:24] or b"NTLMSSP\0\3" in parts[1][1]):
             return False
         if tag == 0x63:
             return b"\x82\x08memberOf\x83" not in parts[1][1]
@@ -454,17 +452,54 @@ class Directory:
     def token(self, mechanism, token):
         if mechanism == b"SCRAM-SHA-1":
             self.scram.append(token)
-        if token[:2] == b"\5\4":
-            need(token[2] == 0 and token[16:20] == b"\1\0\0\0" or token[16] in (7, 2) and token[17:20] == b"\0\xff\xff", "a bad choice of layers")
-            need(len(token) == 32, "a bad choice of layers")
-            self.layer = token[16]
         if mechanism == b"GSS-SPNEGO":
+            if token[:1] == b"\xa1":
+                value = inner(table(inner(inner(token, 0xA1), 0x30))[2], 4)
+                self.login = FlowKerberos.NTLM(self.login, value, bytes.fromhex(secrets(self.log, "NTLM_HASH")[0][0]))
+                return
             kind, ticket = read_offer(token)
-            need(kind == "kerberos" and read_request(ticket).startswith("ldap/"), "no ticket")
+            if kind == "ntlm":
+                need(ticket[:12] == b"NTLMSSP\0\1\0\0\0", "no NTLM login")
+                return
+            self.kerberos(ticket)
         elif mechanism == b"GSSAPI" and token[:1] == b"\x60":
-            need(read_request(open_token(token)).startswith("ldap/"), "no ticket")
+            self.kerberos(open_token(token))
+        elif mechanism == b"GSSAPI" and token:
+            choice, sealed = self.login.open(0, token)
+            need(not sealed and choice in (b"\1\0\0\0", b"\2\0\xff\xff", b"\4\0\xff\xff"), "a bad choice of layers")
+            self.layer = choice[0]
+            need(self.layer & self.offer, "a layer that was not offered")
         elif mechanism == b"PLAIN":
             need(token.count(b"\0") == 2, "a bad plain login")
+
+    def kerberos(self, ticket):
+        need(read_request(ticket).startswith("ldap/"), "no ticket")
+        keys = {int(kind): bytes.fromhex(key) for kind, key in secrets(self.log, "KERBEROS_KEY")}
+        self.login = FlowKerberos.Kerberos(ticket, keys, split, table)
+
+    def reply(self, mechanism, token, code):
+        """What the server adds to a login."""
+        if mechanism == "GSSAPI":
+            if token[:1] == b"\x60":
+                self.login.reply(token)
+            elif token:
+                offer, sealed = self.login.open(1, token)
+                need(not sealed and len(offer) == 4, "a bad offer of layers")
+                self.offer = offer[0]
+            if code == 0 and self.layer > 1:
+                self.protection = self.login
+        elif mechanism == "GSS-SPNEGO":
+            fields = table(inner(inner(token, 0xA1), 0x30))
+            if code == 14:
+                need(fields[0] == b"\x0a\1\1", "no more steps")
+                self.login = inner(fields[2], 4)
+                return
+            need(fields[0] == b"\x0a\1\0", "an unfinished login")
+            if isinstance(self.login, FlowKerberos.Kerberos):
+                self.login.reply(inner(fields[2], 4))
+            else:
+                self.seen.add("bind.ntlm")
+            self.protection = self.login
 
     def answer(self, identity, tag, body):
         if identity == 0:
@@ -507,9 +542,8 @@ class Directory:
                 self.scram.append(parts[3][1])
                 if code == 0:
                     check_scram(*self.scram)
-            if code == 0 and asked["behaviour"] == "bind.GSSAPI" and self.layer == 2:
-                self.signed = [0, 0]
-            self.sealed = code == 0 and asked["behaviour"] == "bind.GSS-SPNEGO"
+            if code in (0, 14) and asked["detail"] == "SASL":
+                self.reply(asked["behaviour"][5:], parts[3][1] if len(parts) > 3 else b"", code)
         if user:
             fields["user"] = user
         if code == 0:
@@ -987,7 +1021,9 @@ class Share:
             fields.update(self.move(name, asked, body, failed))
         elif command == 5 and not failed:
             self.opened = body[64:80]
-            self.moved[self.opened] = [asked["detail"] or "", b"", b""]
+            size = int.from_bytes(body[48:56], "little")
+            if not (share or "").endswith("IPC$"):
+                self.moved[self.opened] = [FlowSecrets.Moved(asked["detail"] or "", size) for _ in range(2)]
         text = f"{'ERR' if failed else 'OK'} (0x{status:08x})"
         self.items.append(dict(item("smb", asked["text"], text, "error" if failed else "ok", fields), inside=sealed))
         if command == 4:
@@ -1001,20 +1037,33 @@ class Share:
         """Collect the contents of a file. Return its hashes at its end."""
         key = self.opened if asked["file"] == ANY else asked["file"]
         if key not in self.moved:
+            if name == "WRITE" and not failed:
+                need(not asked["offset"], "a write inside a pipe")
+                self.pipe(asked["body"][48:], 11)
+                self.seen.update({"pipe.messages", "rpc.bind"})
             return {}
-        parts = self.moved[key]
-        if name == "READ" and not failed and parts[1] is not None and asked["offset"] == len(parts[1]):
-            parts[1] += body[16:]
-        elif name == "WRITE":
-            if failed or parts[2] is None or asked["offset"] != len(parts[2]):
-                parts[2] = None
-            else:
-                parts[2] += asked["body"][48:]
+        read, written = self.moved[key]
+        if name == "READ" and not failed:
+            read.add(asked["offset"], body[16:])
+        elif name == "WRITE" and not failed:
+            written.add(asked["offset"], asked["body"][48:])
+        elif name == "SET_INFO" and not failed and asked["body"][2:4] == b"\1\x14":
+            written.resize(int.from_bytes(asked["body"][32:40], "little"))
         elif name == "CLOSE" and not failed:
             del self.moved[key]
-            return {
-                label: f"{hashlib.sha256(data).hexdigest()} {len(data)} {parts[0]}".strip()
-                for label, data in (("received_file", parts[1]), ("sent_file", parts[2])) if data}
+            back, _, seen = read.marks()
+            if seen and seen < read.size:
+                self.seen.add("read.parts")
+            if back:
+                self.seen.add("read.unordered")
+            back, twice, seen = written.marks()
+            if back or twice:
+                self.seen.add("write.rewritten" if twice else "write.unordered")
+            if written.cut:
+                self.seen.add("write.truncated")
+            if seen and written.first_size:
+                self.seen.add("write.append" if written.parts[0][0] == written.first_size else "write.patched")
+            return {label: file.text() for label, file in (("received_file", read), ("sent_file", written)) if file.text()}
         return {}
 
     def negotiated(self, asked, body):

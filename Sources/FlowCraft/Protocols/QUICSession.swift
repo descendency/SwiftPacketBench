@@ -34,6 +34,8 @@ struct QUICOptions {
   var streamData = 262_144
   var streams = 100
   var preferredAddress = false
+  /// The server lets the client take another path.
+  var canMove = false
   /// A value that no client may send.
   var badParameter = false
   var silent = false
@@ -212,7 +214,12 @@ struct QUICSession {
     return [2] + varint(largest) + varint(Int(out.number(1..<60))) + [0] + varint(largest - lowest[space][peer])
   }
 
+  /// A pause before the next packet.
+  private var quiet: UInt64 = 0
+
   private mutating func ship(_ server: Bool, _ bytes: [UInt8], pause: UInt64) {
+    let pause = pause + quiet
+    quiet = 0
     if server { out.server(Content(bytes), pause: pause) } else { out.client(Content(bytes), pause: pause) }
     speaker = server
   }
@@ -420,6 +427,7 @@ struct QUICSession {
         (14, varint(4)), (15, serverID), (17, versions),
       ]
       if let retryID { list.append((16, retryID)) }
+      if options.canMove { list.removeAll { $0.0 == 12 } }
       if options.preferredAddress {
         let addresses: [UInt8] = [198, 18, 0, 5] + be(UInt16(443)) + [0x20, 1, 0xd, 0xb8] + Array(repeating: 0, count: 11) + [5] + be(UInt16(443))
         list.removeAll { $0.0 == 12 }
@@ -717,6 +725,17 @@ struct QUICSession {
   mutating func change(to identifier: [UInt8], from number: Int) {
     serverID = identifier
     queue(false, [0x19] + varint(number), "RETIRE_CONNECTION_ID")
+  }
+
+  /// The server goes on with another ID of the client.
+  mutating func change(client identifier: [UInt8], from number: Int) {
+    clientID = identifier
+    queue(true, [0x19] + varint(number), "RETIRE_CONNECTION_ID")
+  }
+  /// The next packet of the client comes from another port.
+  mutating func move(pause: UInt64) throws {
+    out.conversation.movesAt = out.conversation.messages.count
+    quiet = pause
   }
 
   /// A frame in a datagram of full size, to see that the path carries it.

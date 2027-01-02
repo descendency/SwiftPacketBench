@@ -103,3 +103,49 @@ private func export(
     #expect(throws: (any Error).self) { try FlowExporter(settings) }
   }
 }
+
+// MARK: - sFlow
+
+@Test func samplesComeFromRandomPackets() throws {
+  let all = try packets()
+  let whole = try export(.sflow) { $0.counterSeconds = 2 }
+  let samples = whole.sampled.filter { $0.kind == .packet }
+  #expect(samples.count == all.count && whole.exported.isEmpty)
+  #expect(samples.allSatisfy { $0.fields["frameLength"].flatMap(Int.init)! >= 58 })
+  // The last report has everything that both interfaces received before it.
+  let last = whole.sampled.last { $0.kind == .counters }!
+  let before = all.filter { $0.microsecond < last.exportMicrosecond }
+  let reports = whole.sampled.filter { $0.kind == .counters && $0.exportMicrosecond == last.exportMicrosecond }
+  let octets = reports.reduce(0) { $0 + Int($1.fields["inOctets"]!)! }
+  #expect(octets == before.reduce(0) { $0 + $1.originalLength + 4 })
+
+  // Every fourth packet on average, but not in a fixed rhythm.
+  let some = try export(.sflow) { $0.sampling = 4 }.sampled.filter { $0.kind == .packet }
+  let pools = some.filter { $0.fields["input"] == "1" }.map { Int($0.fields["samplePool"]!)! }
+  #expect(pools == pools.sorted() && !some.isEmpty && some.count < all.count)
+  #expect(try export(.sflow) { $0.sampling = 4 }.sampled == export(.sflow) { $0.sampling = 4 }.sampled)
+}
+
+@Test func samplesFillDatagrams() throws {
+  let exporter = try export(.sflow) { $0.extendedRecords = true; $0.packetFields = true; $0.expandedSamples = true }
+  let datagrams = exporter.output.map { Array($0.bytes.dropFirst(42)) }
+  #expect(datagrams.count == exporter.summary.messages && datagrams.count > 1)
+  for (number, datagram) in datagrams.enumerated() {
+    #expect(datagram.count % 4 == 0 && datagram.count <= 1428)
+    #expect(Array(datagram[0..<8]) == [0, 0, 0, 5, 0, 0, 0, 1])
+    #expect(datagram[16..<20].reduce(0) { $0 << 8 | Int($1) } == number + 1)
+  }
+}
+
+@Test func agentsRejectMistakes() {
+  let changes: [(ExportSettings.Format, (inout ExportSettings) -> Void)] = [
+    (.sflow, { $0.activeSeconds = 5 }), (.sflow, { $0.transport = .tcp }), (.sflow, { $0.container = .messages }),
+    (.sflow, { $0.optionRecords = true }), (.sflow, { $0.headerBytes = 20 }), (.sflow, { $0.headerBytes = 300 }),
+    (.sflow, { $0.counterSeconds = 0 }), (.ipfix, { $0.headerBytes = 128 }), (.netflow9, { $0.packetFields = true }),
+  ]
+  for (format, change) in changes {
+    var settings = ExportSettings(format: format)
+    change(&settings)
+    #expect(throws: (any Error).self) { try FlowExporter(settings) }
+  }
+}

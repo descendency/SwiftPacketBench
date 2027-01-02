@@ -102,6 +102,10 @@ enum CoverageRules {
       "smime-signed": "application/pkcs7-signature",
     ]),
     "content.dkim": .test { $0.has(detail: "dkim") },
+    "content.several-files": .test { view in view.records.contains { $0.files.filter { $0.name != nil }.count == 5 } },
+    "content.large": .test { view in
+      view.records.contains { $0.files.count > 1 && $0.files[0].totalBytes > 4 << 20 }
+    },
     "content.quoted-printable": detail("transferEncoding"), "content.dot-stuffed": .left(.encoding),
   ]
 
@@ -223,6 +227,8 @@ enum CoverageRules {
       "sftp.list": .record { $1.type == "sftp" && !$1.details["entries"].isEmpty },
       "sftp.manage": .record { $1.type == "sftp" && $1.query?.hasPrefix("RENAME") == true },
       "sftp.error": .record { $1.type == "sftp" && $1.status == .error },
+      "sftp.resumed": .test { $0.has(partOf: false) || $0.has(partOf: true) }, "sftp.unordered": .left(.sequence),
+      "sftp.rewritten": .left(.sequence),
       "transfer.scp": .record { $1.type == "ssh-channel" && !$1.files.isEmpty },
     ],
     "smtp": mail.merging([
@@ -272,6 +278,7 @@ enum CoverageRules {
       "dialect": field(.smbDialect, ["2.0.2": "0x0202", "2.1": "0x0210", "3.0": "0x0300", "3.0.2": "0x0302", "3.1.1": "0x0311"]),
       "status": field(.smbStatus), "status.0x00000103": detail("async", ["0x00000103": "pending"]),
       "compound": .left(.encoding), "read": .left(.sequence), "write": .left(.sequence),
+      "read.parts": .test { $0.has(partOf: false) }, "pipe.messages": .record { $1.query == "WRITE" && !$1.details["rpc"].isEmpty },
       "negotiate.smb1": detail("smb.negotiate"), "session.dropped": .left(.sequence), "session.several-users": .left(.sequence),
       "session.logoff": command { $0 == "LOGOFF" }, "session.reauthenticated": detail("login", ["reauthenticated": "again"]),
       "login.failed": .record { $1.query?.hasPrefix("SESSION_SETUP") == true && $1.status == .error },
@@ -299,6 +306,13 @@ enum CoverageRules {
       "search.time-limit": .test { $0.has(detail: "timeLimit") }, "search.types-only": detail("search"),
       "session.disconnection-notice": detail("ldap.notice", ["disconnection-notice": "notice-of-disconnection"]),
       "session.sealed": detail("ldap.protection"), "session.signed": detail("ldap.protection"),
+      "bind.ntlm": detail("mechanism", ["ntlm": "NTLM"]),
+      "cipher": detail(
+        "ldap.cipher",
+        [
+          "aes128": "aes128-cts-hmac-sha1-96", "aes256": "aes256-cts-hmac-sha1-96", "rc4": "rc4-hmac",
+          "aes128-sha256": "aes128-cts-hmac-sha256-128", "aes256-sha384": "aes256-cts-hmac-sha384-192",
+        ]),
       "session.starttls": .record { $1.query?.hasPrefix("STARTTLS") == true && $1.status == .ok },
     ],
     "kerberos": [

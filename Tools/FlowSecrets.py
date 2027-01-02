@@ -16,7 +16,13 @@ import hpack
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESCCM, AESGCM, ChaCha20Poly1305
+
+try:
+    from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4, TripleDES
+except ImportError:
+    ARC4, TripleDES = algorithms.ARC4, algorithms.TripleDES
 
 
 class Bad(Exception):
@@ -62,18 +68,22 @@ SUITES = {
     0x1301: ("TLS_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", ""),
     0x1302: ("TLS_AES_256_GCM_SHA384", 32, "sha384", "aes-gcm", ""),
     0x1303: ("TLS_CHACHA20_POLY1305_SHA256", 32, "sha256", "chacha20", ""),
-    0x1304: ("TLS_AES_128_CCM_SHA256", 0, "sha256", "aes-ccm", ""),
+    0x1304: ("TLS_AES_128_CCM_SHA256", 16, "sha256", "aes-ccm", ""),
     0xC02B: ("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", "ecdhe"),
     0xC02C: ("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", 32, "sha384", "aes-gcm", "ecdhe"),
     0xC02F: ("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", "ecdhe"),
     0xC030: ("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", 32, "sha384", "aes-gcm", "ecdhe"),
     0xCCA8: ("TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", 32, "sha256", "chacha20", "ecdhe"),
-    0xC013: ("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", 0, "sha256", "aes-cbc", "ecdhe"),
+    0xC0AE: ("TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8", 16, "sha256", "aes-ccm", "ecdhe"),
+    0xC028: ("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384", 32, "sha384", "aes-cbc", "ecdhe"),
+    0xC013: ("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", 16, "sha256", "aes-cbc", "ecdhe"),
     0x009E: ("TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", "dhe"),
     0x009C: ("TLS_RSA_WITH_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", "rsa"),
-    0x002F: ("TLS_RSA_WITH_AES_128_CBC_SHA", 0, "sha256", "aes-cbc", "rsa"),
-    0x000A: ("TLS_RSA_WITH_3DES_EDE_CBC_SHA", 0, "sha256", "3des", "rsa"),
-    0x0005: ("TLS_RSA_WITH_RC4_128_SHA", 0, "sha256", "rc4", "rsa"),
+    0x002F: ("TLS_RSA_WITH_AES_128_CBC_SHA", 16, "sha256", "aes-cbc", "rsa"),
+    0x003C: ("TLS_RSA_WITH_AES_128_CBC_SHA256", 16, "sha256", "aes-cbc", "rsa"),
+    0x000A: ("TLS_RSA_WITH_3DES_EDE_CBC_SHA", 24, "sha256", "3des", "rsa"),
+    0x0005: ("TLS_RSA_WITH_RC4_128_SHA", 16, "sha256", "rc4", "rsa"),
+    0x0004: ("TLS_RSA_WITH_RC4_128_MD5", 16, "sha256", "rc4", "rsa"),
     0x00A8: ("TLS_PSK_WITH_AES_128_GCM_SHA256", 16, "sha256", "aes-gcm", "psk"),
 }
 GROUPS = {23: "secp256r1", 24: "secp384r1", 29: "x25519", 256: "ffdhe2048", 0x11EC: "x25519-mlkem768"}
@@ -117,13 +127,38 @@ def prf(name, secret, label, seed, size):
     return result[:size]
 
 
+def old_prf(secret, label, seed, size):
+    """The function of TLS 1.0 and 1.1, which mixes two hashes."""
+    half = len(secret) // 2
+    parts = prf("md5", secret[:half], label, seed, size), prf("sha1", secret[half:], label, seed, size)
+    return bytes(a ^ b for a, b in zip(*parts))
+
+
+def ssl3_keys(secret, seed, size):
+    result = b""
+    for index in range(1, 11):
+        inner = hashlib.sha1(bytes([64 + index]) * index + secret + seed).digest()
+        result += hashlib.md5(secret + inner).digest()
+    return result[:size]
+
+
+def ssl3_mac(name, key, data):
+    size = 48 if name == "md5" else 40
+    inner = hashlib.new(name, key + b"\x36" * size + data).digest()
+    return hashlib.new(name, key + b"\x5c" * size + inner).digest()
+
+
 class Keys:
     """The cipher of one direction."""
 
     def __init__(self, suite, key, iv, modern):
-        self.cipher = (ChaCha20Poly1305 if suite[3] == "chacha20" else AESGCM)(key)
+        self.tag = 8 if suite[0].endswith("CCM_8") else 16
+        if suite[3] == "aes-ccm":
+            self.cipher = AESCCM(key, tag_length=self.tag)
+        else:
+            self.cipher = (ChaCha20Poly1305 if suite[3] == "chacha20" else AESGCM)(key)
         self.iv, self.modern, self.count = iv, modern, 0
-        self.explicit = not modern and suite[3] == "aes-gcm"
+        self.explicit = not modern and suite[3] in ("aes-gcm", "aes-ccm")
 
     def open(self, kind, header, body):
         number = self.count.to_bytes(8, "big")
@@ -132,8 +167,57 @@ class Keys:
             nonce, body = self.iv + body[:8], body[8:]
         else:
             nonce = bytes(a ^ b for a, b in zip(self.iv, b"\0" * 4 + number))
-        extra = header if self.modern else number + header[:3] + struct.pack("!H", len(body) - 16)
+        extra = header if self.modern else number + header[:3] + struct.pack("!H", len(body) - self.tag)
         return self.cipher.decrypt(nonce, body, extra)
+
+
+class OldKeys:
+    """One direction of a suite whose records carry a code."""
+
+    def __init__(self, suite, version, encrypts_first, secret, key, iv):
+        self.name = code_hash(suite)
+        self.version, self.encrypts_first, self.secret, self.iv, self.count = version, encrypts_first, secret, iv, 0
+        self.stream = Cipher(ARC4(key), None).decryptor() if suite[3] == "rc4" else None
+        self.block = None if self.stream else (TripleDES if suite[3] == "3des" else algorithms.AES)(key)
+
+    def check(self, kind, text):
+        size = hashlib.new(self.name).digest_size
+        need(len(text) >= size, "a record without a code")
+        text, code = text[:-size], text[-size:]
+        head = self.count.to_bytes(8, "big") + bytes([kind])
+        if self.version == 0x300:
+            want = ssl3_mac(self.name, self.secret, head + struct.pack("!H", len(text)) + text)
+        else:
+            want = mac(self.name, self.secret, head + struct.pack("!HH", self.version, len(text)) + text)
+        need(code == want, "a wrong code")
+        return text
+
+    def open(self, kind, header, body):
+        need(int.from_bytes(header[1:3], "big") == self.version, "a record with another version")
+        if self.encrypts_first:
+            body = self.check(kind, body)
+        if self.stream:
+            text = self.stream.update(body)
+        else:
+            size = self.block.block_size // 8
+            iv = self.iv
+            if self.version >= 0x302:
+                iv, body = body[:size], body[size:]
+            need(body and len(body) % size == 0, "ciphertext does not fill its blocks")
+            text = Cipher(self.block, modes.CBC(iv)).decryptor().update(body)
+            self.iv = body[-size:]
+            need(text[-1] < len(text) and text.endswith(bytes([text[-1]]) * (text[-1] + 1)), "bad padding")
+            text = text[: -text[-1] - 1]
+        text = text if self.encrypts_first else self.check(kind, text)
+        self.count += 1
+        return text
+
+
+def code_hash(suite):
+    """The hash of the code in each record, or None for ciphers that need none."""
+    if suite[3] not in ("aes-cbc", "3des", "rc4"):
+        return None
+    return {"SHA": "sha1", "MD5": "md5", "SHA256": "sha256", "SHA384": "sha384"}[suite[0].rsplit("_", 1)[1]]
 
 
 def grease(value):
@@ -170,7 +254,6 @@ class TLS:
         self.suite = None
         self.version = None
         self.modern = False
-        self.opaque = False
         self.changed = [False, False]
         self.finished = [0, 0]
         self.certificates = []
@@ -213,11 +296,6 @@ class TLS:
             need(body == b"\1", "a bad ChangeCipherSpec")
             self.compat.add(side)
             return
-        if self.changed[side] and self.opaque:
-            self.note_opaque(side, kind, body)
-            return
-        if self.modern and self.opaque and kind == 23:
-            return
         keys = self.keys[side]
         if keys and not (self.modern and kind != 23):
             try:
@@ -257,17 +335,6 @@ class TLS:
                 self.seen.add("handshake.false-start")
             self.data[side] += body
             self.turns.append((side, self.time, body))
-
-    def note_opaque(self, side, kind, body):
-        if kind == 22 and not self.finished[side]:
-            self.finished[side] = 1
-        elif kind == 21:
-            self.alerts.append((side, 1, "close_notify", self.finished[:]))
-        elif kind == 23:
-            self.data[side] += body
-        if self.suite[3] in ("aes-cbc", "3des"):
-            block = 8 if self.suite[3] == "3des" else 16
-            need(len(body) % block == 0 and len(body) > block, "ciphertext does not fill its blocks")
 
     def message(self, side, kind, body, whole):
         reader = Reader(body)
@@ -436,7 +503,6 @@ class TLS:
         self.suite = SUITES[code]
         self.modern = 43 in values
         self.version = int.from_bytes(values[43], "big") if self.modern else version
-        self.opaque = not self.suite[1]
         self.server_random = random
         if self.modern:
             need(session == self.hello["session"], "the session identifier is not repeated")
@@ -477,9 +543,6 @@ class TLS:
             else:
                 self.seen.add("exchange.psk")
             self.seen.add("handshake.resume.psk" if 41 in values else "handshake.full")
-            if self.opaque:
-                self.finished = [1, 1]
-                return
             self.keys[1] = self.traffic("SERVER_HANDSHAKE_TRAFFIC_SECRET")
             if self.early != "sent":
                 self.keys[0] = self.traffic("CLIENT_HANDSHAKE_TRAFFIC_SECRET")
@@ -496,15 +559,25 @@ class TLS:
             self.seen.add("handshake.full")
         if self.suite[4] in ("rsa", "psk") and not resumed:
             self.seen.add(f"exchange.{self.suite[4]}")
-        if not self.opaque:
-            size = self.suite[1]
-            fixed = 12 if self.suite[3] == "chacha20" else 4
-            self.master = self.secrets["CLIENT_RANDOM", self.hello["random"]]
-            block = prf(self.suite[2], self.master, b"key expansion", random + self.hello["random"], 2 * (size + fixed))
-            for side in (0, 1):
-                key = block[side * size : (side + 1) * size]
-                iv = block[2 * size + side * fixed : 2 * size + (side + 1) * fixed]
-                self.later[side] = Keys(self.suite, key, iv, False)
+        size = self.suite[1]
+        name = code_hash(self.suite)
+        code = hashlib.new(name).digest_size if name else 0
+        fixed = {"chacha20": 12, "aes-cbc": 16, "3des": 8, "rc4": 0}.get(self.suite[3], 4)
+        self.master = self.secrets["CLIENT_RANDOM", self.hello["random"]]
+        seed, total = random + self.hello["random"], 2 * (code + size + fixed)
+        if self.version == 0x300:
+            block = ssl3_keys(self.master, seed, total)
+        elif self.version < 0x303:
+            block = old_prf(self.master, b"key expansion", seed, total)
+        else:
+            block = prf(self.suite[2], self.master, b"key expansion", seed, total)
+        reader = Reader(block)
+        parts = [[reader.take(length) for _ in (0, 1)] for length in (code, size, fixed)]
+        for side in (0, 1):
+            secret, key, iv = (pair[side] for pair in parts)
+            self.later[side] = (
+                OldKeys(self.suite, self.version, 22 in values, secret, key, iv) if name
+                else Keys(self.suite, key, iv, False))
 
     def derive(self, secret):
         size = self.suite[1]
@@ -612,9 +685,20 @@ class TLS:
                 secret = self.secrets[label, self.hello["random"]]
             key = expand(name, secret, b"finished", b"", len(digest))
             need(mac(name, key, digest) == body, "a wrong Finished")
-        elif not self.opaque and self.version == 0x303:
+        elif self.version == 0x303:
             label = b"server finished" if side else b"client finished"
             need(prf(name, self.master, label, digest, 12) == body, "a wrong Finished")
+        elif self.version == 0x300:
+            label = b"SRVR" if side else b"CLNT"
+            want = b""
+            for name, size in (("md5", 48), ("sha1", 40)):
+                inner = hashlib.new(name, self.transcript + label + self.master + b"\x36" * size).digest()
+                want += hashlib.new(name, self.master + b"\x5c" * size + inner).digest()
+            need(want == body, "a wrong Finished")
+        else:
+            label = b"server finished" if side else b"client finished"
+            both = hashlib.md5(self.transcript).digest() + hashlib.sha1(self.transcript).digest()
+            need(old_prf(self.master, label, both, 12) == body, "a wrong Finished")
         self.verify[side] = body
 
     def after_finished(self, side):
@@ -647,9 +731,9 @@ class TLS:
             self.seen.add("early-data.accepted" if self.early == "accepted" else "early-data.rejected")
         if self.answer is None and not self.alerts:
             self.seen.add("handshake.unanswered")
-        if self.answer is not None and all(self.finished) and not (self.modern and self.opaque):
+        if self.answer is not None and all(self.finished):
             self.seen.add(["close.without-alert", "close.one-sided", "close.both"][len(closes)])
-        if not self.opaque and any(self.data) and self.web:
+        if any(self.data) and self.web:
             self.check_data()
 
     def check_data(self):
@@ -755,7 +839,7 @@ def views(items):
 def check_tls(client, server, marks, log):
     tls = TLS(client, server, marks, log)
     seen, fields = tls.run()
-    readable = not tls.opaque and tls.answer is not None and any(tls.data)
+    readable = tls.answer is not None and any(tls.data)
     return seen, [tls_result(tls, fields)] + (web_requests(*map(bytes, tls.data)) if readable else [])
 
 
@@ -769,7 +853,7 @@ def open_tls(segments, log):
     tls = TLS(*streams, marks, log)
     tls.web = False
     seen, fields = tls.run()
-    need(not tls.opaque and tls.answer is not None, "a session that cannot be read")
+    need(tls.answer is not None, "a session that cannot be read")
     return seen, tls_result(tls, fields), tls.turns
 
 
@@ -817,7 +901,7 @@ class SSH:
         self.rounds = 0
         self.channels = {}
         self.keystrokes = 0
-        self.sftp = {}
+        self.sftp, self.sizes, self.waiting_calls = {}, {}, {}
         self.wrong_guess = False
         self.inside = []
         self.tried = None
@@ -1215,9 +1299,11 @@ class SSH:
             self.asks.number(4)
             if kind == 6:
                 self.asks.vector(4)
-                need(self.asks.number(8) == len(self.moved), "a write at another place")
-                self.moved += self.asks.vector(4)
+                place = self.asks.number(8)
+                self.moved.add(place, self.asks.vector(4))
+            self.waiting_calls[bytes(body[:4])] = self.call, self.asks
             return
+        self.call, self.asks = self.waiting_calls.pop(bytes(body[:4]), (self.call, self.asks))
         names = {(5, 103): "read", (6, 101): "write", (12, 104): "list", (18, 101): "manage",
                  (13, 101): "manage", (14, 101): "manage"}
         if (self.call, kind) in names:
@@ -1233,22 +1319,69 @@ class SSH:
             if kind == 104:
                 answer.number(4)
                 response = answer.vector(4).decode()
+            elif kind == 105 and answer.number(4) & 1:
+                self.sizes[text[0]] = answer.number(8)
             elif kind == 101 and answer.number(4):
                 response = answer.vector(4).decode()
             self.record("sftp", " ".join([names[self.call], *text]), response, kind != 101 or not body[7])
         elif self.call in (3, 11):
-            self.moved, self.path, self.listed = b"", self.asks.vector(4).decode(), self.call == 11
+            self.path, self.listed = self.asks.vector(4).decode(), self.call == 11
+            self.moved = Moved(self.path, self.sizes.get(self.path, 0))
             self.reads = self.call == 3 and self.asks.number(4) == 1
         elif self.call == 5:
             self.asks.vector(4)
-            need(self.asks.number(8) == len(self.moved), "a read at another place")
-            self.moved += answer.vector(4)
+            self.moved.add(self.asks.number(8), answer.vector(4))
         elif self.call == 4:
             file = None
             if not self.listed:
-                file = f"{hashlib.sha256(self.moved).hexdigest()} {len(self.moved)} {self.path}"
+                file = self.moved.text()
+                back, twice, _ = self.moved.marks()
+                if back or twice:
+                    self.seen.add("sftp.rewritten" if twice else "sftp.unordered")
+                elif self.moved.parts[0][0]:
+                    self.seen.add("sftp.resumed")
             self.record("sftp", f"{'OPENDIR' if self.listed else 'OPEN'} {self.path}", "OK", True,
                         received_file=file if self.reads else None, sent_file=None if self.reads else file)
+
+
+class Moved:
+    """The parts of one file as they came."""
+
+    def __init__(self, name, size=0):
+        self.name, self.size, self.first_size, self.parts = name, size, size, []
+        self.cut = False
+
+    def add(self, place, data):
+        self.parts.append((place, data))
+
+    def resize(self, size):
+        self.cut = any(place + len(data) > size for place, data in self.parts)
+        self.parts = [(place, data[: max(0, size - place)]) for place, data in self.parts]
+        self.size = size
+
+    def marks(self):
+        """Whether a part lies before the end of the last one, and whether a byte came twice."""
+        back = any(a[0] + len(a[1]) > b[0] for a, b in zip(self.parts, self.parts[1:]))
+        seen, twice = bytearray(self.end()), False
+        for place, data in self.parts:
+            twice = twice or any(seen[place : place + len(data)])
+            seen[place : place + len(data)] = b"\1" * len(data)
+        return back, twice, sum(seen)
+
+    def end(self):
+        return max((place + len(data) for place, data in self.parts), default=0)
+
+    def text(self):
+        _, _, seen = self.marks()
+        if not seen:
+            return None
+        total = max(self.size, self.end())
+        if seen < total:
+            return f"- {seen}/{total} {self.name}".strip()
+        whole = bytearray(total)
+        for place, data in self.parts:
+            whole[place : place + len(data)] = data
+        return f"{hashlib.sha256(whole).hexdigest()} {total} {self.name}".strip()
 
 
 def check_ssh(client, server, marks, log):

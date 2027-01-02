@@ -70,7 +70,7 @@ public struct IncidentLabel: Codable, Equatable, Sendable {
 
   mutating func note(_ flow: ExpectedFlow) {
     firstMicrosecond = min(firstMicrosecond, flow.firstMicrosecond)
-    lastMicrosecond = max(lastMicrosecond, flow.lastMicrosecond)
+    lastMicrosecond = max(lastMicrosecond, flow.endMicrosecond)
     flows += 1
     sourceSet.insert(flow.client)
     targetSet.insert(flow.server)

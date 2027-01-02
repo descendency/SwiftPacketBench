@@ -5,10 +5,34 @@ struct CipherSuite: Sendable {
   enum Exchange: Sendable { case any, rsa, dhe, ecdhe, psk }
   enum Cipher: Sendable {
     case aes128GCM, aes256GCM, chacha
-    /// These lengths are exact, but the ciphertext is random.
-    case ccm, cbc(block: Int, mac: Int), stream(mac: Int)
+    case ccm(tag: Int), cbc(key: Int, OldTLS.Hash), triple(OldTLS.Hash), stream(OldTLS.Hash)
 
-    var keySize: Int { if case .aes128GCM = self { 16 } else { 32 } }
+    var keySize: Int {
+      switch self {
+      case .aes128GCM, .ccm, .stream: 16
+      case .aes256GCM, .chacha: 32
+      case .cbc(let size, _): size
+      case .triple: 24
+      }
+    }
+    /// The size of the secret part of the nonce, or of the first initialization vector.
+    var ivSize: Int {
+      switch self {
+      case .aes128GCM, .aes256GCM, .ccm: 4
+      case .chacha: 12
+      case .cbc: 16
+      case .triple: 8
+      case .stream: 0
+      }
+    }
+    /// The hash of the code that follows the text.
+    var code: OldTLS.Hash? {
+      switch self {
+      case .cbc(_, let hash), .triple(let hash), .stream(let hash): hash
+      default: nil
+      }
+    }
+    var isChained: Bool { code != nil && ivSize > 0 }
   }
   let id: UInt16
   let name: String
@@ -33,7 +57,9 @@ struct CipherSuite: Sendable {
   static let aes256 = CipherSuite(
     0x1302, "TLS_AES_256_GCM_SHA384", .any, .aes256GCM, "aes-gcm", hash: .sha384)
   static let chacha = CipherSuite(0x1303, "TLS_CHACHA20_POLY1305_SHA256", .any, .chacha, "chacha20")
-  static let ccm = CipherSuite(0x1304, "TLS_AES_128_CCM_SHA256", .any, .ccm, "aes-ccm")
+  static let ccm = CipherSuite(0x1304, "TLS_AES_128_CCM_SHA256", .any, .ccm(tag: 16), "aes-ccm")
+  static let ccm8 = CipherSuite(
+    0xc0ae, "TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8", .ecdhe, .ccm(tag: 8), "aes-ccm")
 
   static let ecdsa128 = CipherSuite(
     0xc02b, "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", .ecdhe, .aes128GCM, "aes-gcm")
@@ -46,16 +72,21 @@ struct CipherSuite: Sendable {
   static let rsaChaCha = CipherSuite(
     0xcca8, "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", .ecdhe, .chacha, "chacha20")
   static let rsaCBC = CipherSuite(
-    0xc013, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", .ecdhe, .cbc(block: 16, mac: 20), "aes-cbc")
+    0xc013, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", .ecdhe, .cbc(key: 16, .sha1), "aes-cbc")
+  static let rsaCBC384 = CipherSuite(
+    0xc028, "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384", .ecdhe, .cbc(key: 32, .sha384), "aes-cbc", hash: .sha384)
   static let dhe = CipherSuite(
     0x009e, "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256", .dhe, .aes128GCM, "aes-gcm")
   static let keyRSA = CipherSuite(
     0x009c, "TLS_RSA_WITH_AES_128_GCM_SHA256", .rsa, .aes128GCM, "aes-gcm")
   static let keyCBC = CipherSuite(
-    0x002f, "TLS_RSA_WITH_AES_128_CBC_SHA", .rsa, .cbc(block: 16, mac: 20), "aes-cbc")
+    0x002f, "TLS_RSA_WITH_AES_128_CBC_SHA", .rsa, .cbc(key: 16, .sha1), "aes-cbc")
+  static let keyCBC256 = CipherSuite(
+    0x003c, "TLS_RSA_WITH_AES_128_CBC_SHA256", .rsa, .cbc(key: 16, .sha256), "aes-cbc")
   static let triple = CipherSuite(
-    0x000a, "TLS_RSA_WITH_3DES_EDE_CBC_SHA", .rsa, .cbc(block: 8, mac: 20), "3des")
-  static let rc4 = CipherSuite(0x0005, "TLS_RSA_WITH_RC4_128_SHA", .rsa, .stream(mac: 20), "rc4")
+    0x000a, "TLS_RSA_WITH_3DES_EDE_CBC_SHA", .rsa, .triple(.sha1), "3des")
+  static let rc4 = CipherSuite(0x0005, "TLS_RSA_WITH_RC4_128_SHA", .rsa, .stream(.sha1), "rc4")
+  static let rc4MD5 = CipherSuite(0x0004, "TLS_RSA_WITH_RC4_128_MD5", .rsa, .stream(.md5), "rc4")
   static let psk = CipherSuite(
     0x00a8, "TLS_PSK_WITH_AES_128_GCM_SHA256", .psk, .aes128GCM, "aes-gcm")
 
@@ -162,19 +193,62 @@ struct TLSOptions {
 private struct RecordWriter {
   let suite: CipherSuite
   let version: UInt16
-  let sealer: Sealer?
-  let iv: [UInt8]
-  var number: UInt64 = 0
+  private enum Cipher {
+    case sealer(Sealer)
+    case ccm(BlockCipher, tag: Int)
+    case aes(BlockCipher), triple(TripleDES), stream(RC4)
+  }
+  private var cipher: Cipher
+  /// Of old ciphers, the last block of the record before.
+  private var iv: [UInt8]
+  private let codeKey: [UInt8]
+  private let encryptsFirst: Bool
+  private var number: UInt64 = 0
 
-  init(_ suite: CipherSuite, version: UInt16, key: [UInt8], iv: [UInt8]) {
+  init(
+    _ suite: CipherSuite, version: UInt16, key: [UInt8], iv: [UInt8], codeKey: [UInt8] = [], encryptsFirst: Bool = false
+  ) {
     self.suite = suite
     self.version = version
     self.iv = iv
+    self.codeKey = codeKey
+    self.encryptsFirst = encryptsFirst
     switch suite.cipher {
-    case .aes128GCM, .aes256GCM: sealer = Sealer(.gcm, key: key)
-    case .chacha: sealer = Sealer(.chacha, key: key)
-    default: sealer = nil
+    case .aes128GCM, .aes256GCM: cipher = .sealer(Sealer(.gcm, key: key))
+    case .chacha: cipher = .sealer(Sealer(.chacha, key: key))
+    case .ccm(let tag): cipher = .ccm(BlockCipher(key), tag: tag)
+    case .cbc: cipher = .aes(BlockCipher(key))
+    case .triple: cipher = .triple(TripleDES(key))
+    case .stream: cipher = .stream(RC4(key))
     }
+  }
+
+  /// A record of a suite with a code of its own.
+  private mutating func old(_ type: UInt8, _ plain: [UInt8], _ hash: OldTLS.Hash, _ rng: inout FixtureRandom) -> [UInt8] {
+    func code(_ text: [UInt8]) -> [UInt8] {
+      // SSL 3.0 leaves out the version.
+      let header = be(number) + [type] + (version == 0x0300 ? [] : be(version)) + be(UInt16(text.count))
+      return version == 0x0300 ? hash.ssl3(codeKey, header + text) : hash.hmac(codeKey, header + text)
+    }
+    var text = encryptsFirst ? plain : plain + code(plain)
+    let explicit = version >= 0x0302 ? rng.bytes(iv.count) : []
+    if !iv.isEmpty {
+      // Padding fills the last block with at least one byte. Each byte tells how many follow.
+      let rest = iv.count - text.count % iv.count
+      text += Array(repeating: UInt8(rest - 1), count: rest)
+    }
+    let start = explicit.isEmpty ? iv : explicit
+    switch cipher {
+    case .aes(let block): text = block.chained(text, from: start)
+    case .triple(let block): text = block.chained(text, from: start)
+    case .stream(var stream):
+      text = stream.apply(text)
+      cipher = .stream(stream)
+    default: break
+    }
+    iv = text.suffix(iv.count)
+    let body = explicit + text
+    return [type] + be(version) + vector16(encryptsFirst ? body + code(body) : body)
   }
 
   mutating func record(
@@ -187,23 +261,23 @@ private struct RecordWriter {
       let count = be(number)
       return iv.indices.map { $0 < 4 ? iv[$0] : iv[$0] ^ count[$0 - 4] }
     }
-    guard let sealer else {
-      let count: Int
-      switch suite.cipher {
-      case .cbc(let block, let mac):
-        // Padding fills the last block with at least one byte. TLS 1.1 added an explicit IV.
-        count = (inner.count + mac) / block * block + block + (version >= 0x0302 ? block : 0)
-      case .stream(let mac): count = inner.count + mac
-      default: count = inner.count + 16 + (modern ? 0 : 8)
-      }
-      let outer = modern ? 23 : type
-      return [outer] + be(modern ? 0x0303 : version) + vector16(rng.bytes(count))
-    }
+    if let hash = suite.cipher.code { return old(type, plain, hash, &rng) }
     if modern {
       let header = [23, 3, 3] + be(UInt16(inner.count + 16))
+      if case .ccm(let block, let tag) = cipher {
+        let sealed = block.seal(inner, nonce: masked(), authenticating: header, tag: tag)
+        return header + sealed.data + sealed.tag
+      }
+      guard case .sealer(let sealer) = cipher else { return [] }
       return header + (try sealer.seal(inner, nonce: masked(), authenticating: header))
     }
     let extra = be(number) + [type, 3, 3] + be(UInt16(inner.count))
+    if case .ccm(let block, let tag) = cipher {
+      let explicit = be(number)
+      let sealed = block.seal(inner, nonce: iv + explicit, authenticating: extra, tag: tag)
+      return [type, 3, 3] + vector16(explicit + sealed.data + sealed.tag)
+    }
+    guard case .sealer(let sealer) = cipher else { return [] }
     if sealer.kind == .chacha {
       return [type, 3, 3] + vector16(try sealer.seal(inner, nonce: masked(), authenticating: extra))
     }
@@ -396,7 +470,7 @@ struct TLSSession {
       }
       if options.timestamps || browser { add(18, [], "signed_certificate_timestamp") }
       if let limit = options.recordLimit { add(28, be(UInt16(limit)), "record_size_limit") }
-      if case .cbc = options.suite.cipher, options.version == 0x0303 { add(22, [], "encrypt_then_mac") }
+      if options.suite.cipher.isChained, options.version == 0x0303 { add(22, [], "encrypt_then_mac") }
       if modern {
         if options.postHandshakeCertificate { add(49, [], "post_handshake_auth") }
         var entries = browser ? be(Self.grease) + [0, 1, 0] : []
@@ -546,10 +620,7 @@ struct TLSSession {
   }
 
   private mutating func log(_ label: String, _ secret: [UInt8]) {
-    guard case .ccm = options.suite.cipher else {
-      out.logKey("\(label) \(hex(clientRandom)) \(hex(secret))")
-      return
-    }
+    out.logKey("\(label) \(hex(clientRandom)) \(hex(secret))")
   }
 
   private mutating func modern() throws {
@@ -649,10 +720,6 @@ struct TLSSession {
     log("CLIENT_HANDSHAKE_TRAFFIC_SECRET", clientHandshake)
     log("SERVER_HANDSHAKE_TRAFFIC_SECRET", serverHandshake)
     server = writer(serverHandshake)
-    // Nobody can read what follows without a real cipher, so it proves nothing.
-    let visible = out.conversation.behaviours
-    let isReadable = if case .ccm = options.suite.cipher { false } else { true }
-    defer { if !isReadable { out.conversation.behaviours = visible } }
 
     var accepted: [UInt8] = []
     if options.sendsName { accepted += Self.ext(0, []) }
@@ -815,7 +882,6 @@ struct TLSSession {
   private mutating func classicHandshake(resumes: Bool, ticket: Bool, again: Bool) throws {
     let suite = options.suite
     let hash = suite.hash
-    let modernPRF = options.version == 0x0303
     serverRandom = out.rng.bytes(32)
     let master = out.rng.bytes(48)
     var selected: [(UInt16, [UInt8])] = []
@@ -831,7 +897,7 @@ struct TLSSession {
       if options.tickets > 0 || ticket { selected.append((35, [])) }
       if options.stapled { selected.append((5, [])) }
       if options.timestamps { selected.append((18, timestampList())) }
-      if case .cbc = suite.cipher, options.version == 0x0303 { selected.append((22, [])) }
+      if suite.cipher.isChained, options.version == 0x0303 { selected.append((22, [])) }
       if let alpn = options.alpn {
         selected.append((16, vector16(vector8(Array(alpn.utf8)))))
         fields["next_protocol"] = alpn
@@ -850,30 +916,36 @@ struct TLSSession {
       true, 2, be(options.version) + serverRandom + vector8(identifier) + be(suite.id) + [0]
         + (selected.isEmpty ? [] : vector16(extensions)))
 
-    let aead: Bool
-    switch suite.cipher {
-    case .aes128GCM, .aes256GCM, .chacha: aead = true
-    default: aead = false
+    out.logKey("CLIENT_RANDOM \(hex(clientRandom)) \(hex(master))")
+    let (codeSize, keySize, ivSize) = (suite.cipher.code?.size ?? 0, suite.cipher.keySize, suite.cipher.ivSize)
+    let (seed, count) = (serverRandom + clientRandom, 2 * (codeSize + keySize + ivSize))
+    let block: [UInt8]
+    switch options.version {
+    case 0x0300: block = OldTLS.ssl3Keys(master, seed, count: count)
+    case 0x0303: block = hash.prf(master, "key expansion", seed, count: count)
+    default: block = OldTLS.prf(master, "key expansion", seed, count: count)
     }
-    if modernPRF && aead { out.logKey("CLIENT_RANDOM \(hex(clientRandom)) \(hex(master))") }
-    let keySize = suite.cipher.keySize
-    let ivSize = suite.behaviour == "cipher.chacha20" ? 12 : 4
-    let block = hash.prf(
-      master, "key expansion", serverRandom + clientRandom, count: 2 * (keySize + ivSize))
+    let encryptsFirst = selected.contains { $0.0 == 22 }
     func writer(_ side: Int) -> RecordWriter {
-      let key = Array(block[side * keySize..<(side + 1) * keySize])
-      let iv = Array(block[2 * keySize + side * ivSize..<2 * keySize + (side + 1) * ivSize])
-      return RecordWriter(suite, version: options.version, key: key, iv: iv)
+      func part(_ start: Int, _ size: Int) -> [UInt8] {
+        Array(block[2 * start + side * size..<2 * start + (side + 1) * size])
+      }
+      return RecordWriter(
+        suite, version: options.version, key: part(codeSize, keySize), iv: part(codeSize + keySize, ivSize),
+        codeKey: part(0, codeSize), encryptsFirst: encryptsFirst)
     }
     func finish(_ fromServer: Bool) throws {
       try change(fromServer)
       if fromServer { server = writer(1) } else { client = writer(0) }
       let label = fromServer ? "server finished" : "client finished"
-      // SSL 3.0 used two longer hashes.
-      let value =
-        modernPRF
-        ? hash.prf(master, label, hash.digest(transcript), count: 12)
-        : out.rng.bytes(options.version == 0x0300 ? 36 : 12)
+      let value: [UInt8]
+      switch options.version {
+      case 0x0300: value = OldTLS.ssl3Finished(master, transcript, fromServer: fromServer)
+      case 0x0303: value = hash.prf(master, label, hash.digest(transcript), count: 12)
+      default:
+        let both = OldTLS.Hash.md5.digest(transcript) + OldTLS.Hash.sha1.digest(transcript)
+        value = OldTLS.prf(master, label, both, count: 12)
+      }
       if fromServer { verifyData.server = value } else { verifyData.client = value }
       try message(fromServer, 20, value)
     }

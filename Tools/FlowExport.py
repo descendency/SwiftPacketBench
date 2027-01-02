@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check exported NetFlow and IPFIX messages against the packets that they describe.
+"""Check exported NetFlow, IPFIX and sFlow messages against the packets that they describe.
 
 Usage: FlowExport.py flows.pcap export.pcap export.jsonl settings.json
        FlowExport.py swift-packet-bench
@@ -24,6 +24,8 @@ import warnings
 warnings.simplefilter("ignore")
 import netflow
 
+import FlowSamples
+
 EPOCH = 1_700_000_000
 UPTIME = 3_600_000
 NAMES = {
@@ -43,14 +45,20 @@ def check(ok, reason):
         raise Bad(reason)
 
 
-def packets(path):
+def captured(path):
+    """Every packet with its time, its bytes and its length on the wire."""
     data = pathlib.Path(path).read_bytes()
     check(struct.unpack("<I", data[:4])[0] == 0xA1B2C3D4, "not a PCAP file")
     place = 24
     while place < len(data):
-        seconds, micros, size, _ = struct.unpack("<4I", data[place : place + 16])
-        yield (seconds - EPOCH) * 1_000_000 + micros, data[place + 16 : place + 16 + size]
+        seconds, micros, size, length = struct.unpack("<4I", data[place : place + 16])
+        yield (seconds - EPOCH) * 1_000_000 + micros, data[place + 16 : place + 16 + size], length
         place += 16 + size
+
+
+def packets(path):
+    for time, frame, _ in captured(path):
+        yield time, frame
 
 
 # Metering
@@ -389,6 +397,15 @@ def second_opinion(found, collector, reverse):
 def verify(capture, export, truth, settings):
     with open(truth) as file:
         expected = [json.loads(line) for line in file]
+    if settings["format"] == "sflow":
+        datagrams = []
+        for time, frame in packets(export):
+            place = 54 if frame[12:14] == b"\x86\xdd" else 34
+            check(struct.unpack("!H", frame[place + 4 : place + 6])[0] == len(frame) - place, "bad UDP length")
+            check(len(frame) <= 1514 and frame[place + 2 : place + 4] == struct.pack("!H", settings.get("port", 6343)),
+                  "a wrong datagram")
+            datagrams.append((time, frame[place + 8 :]))
+        return FlowSamples.verify(captured(capture), datagrams, export, expected, settings)
     metered, skipped = meter(capture, settings)
     bare = [{key: value for key, value in item.items() if key not in ("exportMicrosecond", "lost", "unread", "application")}
             for item in expected]
@@ -492,7 +509,7 @@ def main():
         sys.exit(__doc__)
     root = pathlib.Path(__file__).resolve().parents[1] / "Examples"
     proven = set()
-    with concurrent.futures.ProcessPoolExecutor(5) as pool:
+    with concurrent.futures.ProcessPoolExecutor(6) as pool:
         for line, seen in pool.map(check_example, sorted(root.glob("export-*.json"))):
             print(line)
             proven |= seen
@@ -502,5 +519,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Bad as error:
+    except (Bad, FlowSamples.Bad) as error:
         sys.exit(str(error))

@@ -132,6 +132,9 @@ public struct FlowStream: Sendable {
       finished.append(record)
       if let client = flow.clientIndex {
         ports.release(flow.tally.flow.clientPort, client: client, at: flow.tally.flow.lastMicrosecond)
+        if let moved = flow.tally.flow.moved {
+          ports.release(moved.clientPort, client: client, at: moved.lastMicrosecond)
+        }
       }
       let last = due.removeLast()
       if !due.isEmpty { due[0] = last }
@@ -210,9 +213,12 @@ public struct FlowStream: Sendable {
     rise()
   }
 
-  private func write(_ flow: inout Open) throws -> [GeneratedPacket] {
+  private mutating func write(_ flow: inout Open) throws -> [GeneratedPacket] {
     let step = flow.step
     let change = step.change >= 0 ? flow.changes[step.change] : nil
+    if let place = flow.packets.conversation.movesAt, step.message >= place, flow.tally.flow.moved == nil {
+      try move(&flow, at: step.time)
+    }
     let content = step.message >= 0 ? flow.packets.conversation.messages[step.message].content : nil
     var frame = [UInt8]()
     frame.reserveCapacity(step.length + 90)
@@ -237,6 +243,16 @@ public struct FlowStream: Sendable {
         microsecond: step.time, bytes: kept == bytes.count ? bytes : Array(bytes[..<kept]),
         originalLength: bytes.count)
     }
+  }
+
+  /// Gives the client of a flow another port.
+  private mutating func move(_ flow: inout Open, at time: UInt64) throws {
+    let old = flow.tally.flow.clientPort
+    // Scripts set their ports themselves, in small steps.
+    let new = try flow.clientIndex.map { try ports.take(client: $0, at: time) } ?? (old < 40_000 ? old + 20_000 : old - 20_000)
+    flow.client.setPort(new, ofSource: true)
+    flow.server.setPort(new, ofSource: false)
+    flow.tally.flow.moved = .init(clientPort: new, firstMicrosecond: time, lastMicrosecond: time)
   }
 
   // MARK: Heap

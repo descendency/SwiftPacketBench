@@ -13,7 +13,7 @@ extension DecodeCoverage {
       loose: ["type", "signed", "answer.several", "stream.reuse"], observe: dnsStream),
     "ldap": Check(
       scope: [
-        "operation", "code", "bind", "scope", "search", "filter", "modify", "control", "extended", "result", "session",
+        "operation", "code", "bind", "scope", "search", "filter", "modify", "control", "extended", "result", "session", "cipher",
       ],
       loose: ["bind"], observe: ldap),
     "kerberos": Check(
@@ -33,7 +33,7 @@ extension DecodeCoverage {
     "smb": Check(
       scope: [
         "async", "command", "compound", "context", "create", "dialect", "encryption", "info", "ioctl", "lock", "login",
-        "negotiate", "oplock", "read", "rpc", "session.logoff", "session.reauthenticated", "session.several-users",
+        "negotiate", "oplock", "read", "rpc", "pipe", "session.logoff", "session.reauthenticated", "session.several-users",
         "share", "signing", "status", "write",
       ],
       loose: ["create", "info", "read", "write"], observe: smb),
@@ -137,6 +137,9 @@ extension DecodeCoverage {
     /// Operations without a result yet.
     var open: [Int] = []
 
+    let keys = ServiceKeys(record.keyLog ?? [])
+    var login = ServiceLogin(keys)
+
     func note(_ message: LDAPMessage) {
       for control in message.controls {
         if case .other = control.content { shown.insert("control.\(control.oid) unread") }
@@ -157,11 +160,15 @@ extension DecodeCoverage {
         switch credentials {
         case .simple(let password):
           shown.insert(name.isEmpty ? "bind.anonymous" : password.isEmpty ? "bind.unauthenticated" : "bind.simple")
-        case .sasl(let name, _): mechanism = name
+        case .sasl(let name, let token):
+          mechanism = name
+          login.take(token)
         case .other: shown.insert("bind.unread")
         }
-      case .bindResult(let result, _):
+      case .bindResult(let result, let token):
         isLoggedIn = result.code == 0
+        login.take(token)
+        if isLoggedIn, login.cipher == "ntlm" { shown.insert("bind.ntlm") }
         if isLoggedIn, let mechanism { shown.insert("bind.\(mechanism)") }
       case .unbind: shown.insert("operation.unbind")
       case .search(let search):
@@ -220,13 +227,13 @@ extension DecodeCoverage {
     converse(flow, record) { bytes, fromServer in
       if isLoggedIn, mechanism != nil, bytes.first != 0x30 {
         guard let message = SASLProtectedMessage.parse(bytes) else { return .incomplete }
-        let token = GSSWrapToken(message.token)
-        if let text = token?.signedMessage, let message = LDAPMessage.parse(text) {
-          shown.insert("session.signed")
-          note(message)
-        } else if token?.isSealed == true {
-          shown.insert("session.sealed")
+        guard let (text, isSealed) = login.open(message.token, fromServer), let inner = LDAPMessage.parse(text) else {
+          shown.insert("session.unread")
+          return .took(message.bytesConsumed)
         }
+        shown.insert(isSealed ? "session.sealed" : "session.signed")
+        if let cipher = login.cipher { shown.insert("cipher.\(cipher)") }
+        note(inner)
         return .took(message.bytesConsumed)
       }
       guard let message = LDAPMessage.parse(bytes) else { return .incomplete }
@@ -301,6 +308,9 @@ extension DecodeCoverage {
     var requests: [UInt64: SMB2Contents] = [:]
     var users = [String]()
     var shown = Set<String>()
+    var files: [SMB2FileID: (read: MovedParts, written: MovedParts)] = [:]
+    /// Which trees are pipes.
+    var pipes = Set<UInt32>()
 
     func note(_ received: SMB2Connection.Received) {
       let message = received.message
@@ -320,6 +330,8 @@ extension DecodeCoverage {
           if message.status == 0xC000_0120 { shown.insert("async.cancelled") }
         }
         reply(contents, to: requests[message.messageID])
+        if case .treeConnectReply(let share) = contents, share.kind == .pipe { pipes.insert(message.treeID) }
+        move(contents, requests[message.messageID], isPipe: pipes.contains(message.treeID))
         if case .failure = contents, command == .sessionSetup { shown.insert("login.failed") }
       } else {
         shown.insert("command." + commandNames[Int(command.rawValue)])
@@ -374,6 +386,24 @@ extension DecodeCoverage {
       case .write(_, let offset, _): if offset > 0 { shown.insert("write.several") }
       case .lock(_, let locks): for lock in locks { shown.insert("lock.\(lock.kind)") }
       case .setInfo(_, let level, _, let data): information(data, level, isChange: true)
+      default: break
+      }
+    }
+
+    func move(_ reply: SMB2Contents, _ request: SMB2Contents?, isPipe: Bool) {
+      switch (reply, request) {
+      case (.createReply(let answer), _):
+        if !isPipe { files[answer.file] = (MovedParts(size: answer.size), MovedParts(size: answer.size)) }
+      case (.readReply(let data), .read(let file, let offset, _)?):
+        if isPipe { shown.insert("pipe.messages") }
+        files[file]?.read.add(offset, data.count)
+      case (.writeReply, .write(_, 0, let data)?) where isPipe:
+        if case .pipe(let call)? = SMB2ControlData.parse(data, code: 0x0011_C017, isReply: false), case .bind = call.body {
+          shown.insert("rpc.bind")
+        }
+      case (.writeReply, .write(let file, let offset, let data)?): files[file]?.written.add(offset, data.count)
+      case (.empty, .setInfo(let file, let level, _, let data)?):
+        if case .endOfFile(let size)? = SMB2Information.parse(data, level) { files[file]?.written.resize(size) }
       default: break
       }
     }
@@ -443,6 +473,16 @@ extension DecodeCoverage {
     }
     let names: [UInt16: String] = [0x0202: "2.0.2", 0x0210: "2.1", 0x0300: "3.0", 0x0302: "3.0.2", 0x0311: "3.1.1"]
     if let dialect = connection.dialect { shown.insert("dialect.\(names[dialect]!)") }
+    for file in files.values {
+      if file.read.isPartial { shown.insert("read.parts") }
+      if file.read.goesBack { shown.insert("read.unordered") }
+      if file.written.goesBack && !file.written.repeats { shown.insert("write.unordered") }
+      if file.written.repeats { shown.insert("write.rewritten") }
+      if file.written.isCut { shown.insert("write.truncated") }
+      if let first = file.written.first, file.written.size > 0 {
+        shown.insert(first == file.written.size ? "write.append" : "write.patched")
+      }
+    }
     let known = Set(users)
     if known.count > 1 { shown.insert("session.several-users") }
     if known.count < users.count { shown.insert("session.reauthenticated") }
@@ -454,4 +494,99 @@ extension DecodeCoverage {
     "WRITE", "LOCK", "IOCTL", "CANCEL", "ECHO", "QUERY_DIRECTORY", "CHANGE_NOTIFY", "QUERY_INFO", "SET_INFO",
     "OPLOCK_BREAK",
   ]
+}
+
+/// The keys of services and users in a key log.
+struct ServiceKeys {
+  var kerberos: [KerberosKey] = []
+  var ntlm: [Data] = []
+
+  init(_ lines: [String]) {
+    for line in lines {
+      let words = line.split(separator: " ")
+      if words.first == "KERBEROS_KEY", words.count == 3, let type = Int32(words[1]),
+        let key = KerberosKey(encryptionType: type, bytes: DecodeCoverage.bytes(hex: words[2])) {
+        kerberos.append(key)
+      }
+      if words.first == "NTLM_HASH", words.count == 2 { ntlm.append(DecodeCoverage.bytes(hex: words[1])) }
+    }
+  }
+}
+
+/// A login of GSS-API in LDAP, for opening the messages after it.
+struct ServiceLogin {
+  private let keys: ServiceKeys
+  private var kerberos: KerberosSecurityContext?
+  private var ntlm: NTLMSecurityContext?
+  private var challenge: Data?
+  init(_ keys: ServiceKeys) { self.keys = keys }
+
+  /// The cipher that protects messages.
+  var cipher: String? {
+    if ntlm != nil { return "ntlm" }
+    return kerberos.flatMap { [17: "aes128", 18: "aes256", 19: "aes128-sha256", 20: "aes256-sha384", 23: "rc4"][$0.encryptionType] }
+  }
+
+  mutating func take(_ token: Data?) {
+    guard let token, !token.isEmpty else { return }
+    let inner = SPNEGOToken.parse(token)?.token ?? token
+    if let message = NTLMMessage.parse(inner) {
+      switch message {
+      case .challenge: challenge = inner
+      case .authenticate:
+        guard let challenge else { return }
+        ntlm = NTLMSecurityContext(challenge: challenge, authenticate: inner, passwordHashes: keys.ntlm)
+      default: break
+      }
+      return
+    }
+    switch KerberosMessage.parse(token: inner)?.contents {
+    case .application(let request)?: kerberos = KerberosSecurityContext(request: request, serviceKeys: keys.kerberos)
+    case .applicationReply(let reply)?: _ = kerberos?.receive(reply)
+    default: break
+    }
+  }
+
+  mutating func open(_ token: Data, _ fromServer: Bool) -> (text: Data, isSealed: Bool)? {
+    if ntlm != nil {
+      guard let text = ntlm?.unwrap(token, fromServer: fromServer) else { return nil }
+      return (text, text != token.dropFirst(16))
+    }
+    guard let text = kerberos?.unwrap(token) else { return nil }
+    return (text, GSSWrapToken(token)?.isSealed ?? true)
+  }
+}
+
+/// How the parts of a file were moved.
+struct MovedParts {
+  /// The size before the move.
+  let size: UInt64
+  private(set) var first: UInt64?
+  private(set) var goesBack = false
+  /// Some byte was moved twice.
+  private(set) var repeats = false
+  /// The file became shorter than what was written.
+  private(set) var isCut = false
+  private var ranges: [Range<UInt64>] = []
+  private var end: UInt64 = 0
+  init(size: UInt64) { self.size = size }
+
+  mutating func add(_ place: UInt64, _ count: Int) {
+    let range = place..<place + UInt64(count)
+    if first == nil { first = place } else if place < end { goesBack = true }
+    if ranges.contains(where: { $0.overlaps(range) }) { repeats = true }
+    if let last = ranges.last, last.upperBound == place { ranges[ranges.count - 1] = last.lowerBound..<range.upperBound } else { ranges.append(range) }
+    end = range.upperBound
+  }
+  mutating func resize(_ size: UInt64) { if ranges.contains(where: { $0.upperBound > size }) { isCut = true } }
+
+  /// Some bytes of the file were not moved.
+  var isPartial: Bool {
+    var reached: UInt64 = 0
+    for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if range.lowerBound > reached { return true }
+      reached = max(reached, range.upperBound)
+    }
+    return first != nil && reached < size
+  }
 }

@@ -107,6 +107,8 @@ struct SMTPModel: ProtocolModel {
     var pipelined = true
     var chunked = false
     var stamped = true
+    /// The size of the message, instead of one from the profile.
+    var size: Int?
   }
 
   /// One message with its envelope.
@@ -114,7 +116,7 @@ struct SMTPModel: ProtocolModel {
     _ kind: MailMessage = .plain, _ envelope: Envelope = Envelope(), _ out: inout ConversationBuilder,
     pause: UInt64 = 0
   ) {
-    let size = out.upSize()
+    let size = envelope.size ?? out.upSize()
     let mail = kind.mail(
       from: envelope.from.isEmpty ? "mailer-daemon@example.test" : envelope.from, to: envelope.to[0],
       size: size, &out.rng)
@@ -157,7 +159,7 @@ struct SMTPModel: ProtocolModel {
       out.expect("smtp", coded: envelope.result, to: "DATA_END", fields: fields.merging(mail.fields) { $1 })
     }
     note(envelope.result, &out)
-    out.cover(kind.behaviour)
+    for name in kind.shown { out.cover(name) }
     if envelope.stamped { out.cover("extension.size") }
     if envelope.from.isEmpty { out.cover("sender.empty") }
     if envelope.to.count > 1 { out.cover("recipient.several") }
@@ -380,6 +382,21 @@ struct SMTPModel: ProtocolModel {
       Recipe("signed", 100) { out in
         open(&out)
         deliver(.dkim, Envelope(), &out)
+        quit(&out)
+      },
+      Recipe("files", 60) { out in
+        open(&out)
+        deliver(.files, Envelope(), &out)
+        quit(&out)
+      },
+      Recipe("large", 10) { out in
+        open(&out)
+        var envelope = Envelope()
+        envelope.size = MailMessage.large
+        deliver(.files, envelope, &out)
+        envelope.chunked = true
+        deliver(.attachment, envelope, &out)
+        out.cover("content.large", "session.several-messages")
         quit(&out)
       },
       Recipe("dotted", 10) { out in

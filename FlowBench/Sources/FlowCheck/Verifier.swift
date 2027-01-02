@@ -29,6 +29,15 @@ final class Verifier: @unchecked Sendable {
   private var settling = [Match]()
   private var clock: UInt64 = 0
 
+  private struct Move {
+    let flow: ExpectedFlow.Moved
+    /// Whether anything ties it to the first flow. Without the secrets, a client that takes another
+    /// connection ID with its port is a stranger.
+    let isLinked: Bool
+  }
+  private var moves = [Key: [Move]]()
+  /// Second flows of connections whose client took another port.
+  private(set) var movedFlows = 0
   private(set) var matched = 0
   /// What SwiftFlow made of each connection with packet edits, by flow name.
   private(set) var edited = [String: String]()
@@ -71,7 +80,15 @@ final class Verifier: @unchecked Sendable {
       let key = Key(
         transport: flow.transport.rawValue, client: endpoint(flow.client, flow.clientPort),
         server: endpoint(flow.server, flow.serverPort))
-      clock = max(clock, flow.lastMicrosecond)
+      clock = max(clock, flow.endMicrosecond)
+      if let moved = flow.moved {
+        // The same connection, as a second flow that says where it began.
+        let port = Key(
+          transport: key.transport, client: endpoint(flow.client, moved.clientPort), server: key.server)
+        moves[port, default: []].append(
+          Move(flow: moved, isLinked: hasSecrets || !flow.behaviours.contains("path.migration")))
+        if let found = Self.take(port, from: &observed) { compareMove(port, found) }
+      }
       if let found = Self.take(key, from: &observed) {
         compare(flow, found)
       } else {
@@ -87,7 +104,9 @@ final class Verifier: @unchecked Sendable {
       case .flow(let flow):
         let key = Key(
           transport: flow.transport.name, client: "\(flow.originator)", server: "\(flow.responder)")
-        if let wanted = Self.take(key, from: &expected) {
+        if let move = moves[key]?.first, abs(Self.start(flow) - Double(move.flow.firstMicrosecond)) < tolerance {
+          compareMove(key, flow)
+        } else if let wanted = Self.take(key, from: &expected) {
           compare(wanted, flow)
         } else {
           observed[key, default: []].append(flow)
@@ -107,6 +126,25 @@ final class Verifier: @unchecked Sendable {
     let first = list.removeFirst()
     table[key] = list.isEmpty ? nil : list
     return first
+  }
+
+  private static func start(_ flow: Observed) -> Double {
+    flow.start.timeIntervalSince1970 * 1e6 - Double(FlowCapture.epochSeconds) * 1e6
+  }
+
+  private func compareMove(_ key: Key, _ found: Observed) {
+    guard let move = Self.take(key, from: &moves) else { return }
+    let moved = move.flow
+    func same(_ totals: ExpectedFlow.Totals, _ packets: Int, _ payload: Int) -> Bool {
+      totals.packets == packets && totals.payloadBytes == payload
+    }
+    let start = Self.start(found)
+    guard same(moved.fromClient, found.originatorPackets, found.originatorBytes),
+      same(moved.fromServer, found.responderPackets, found.responderBytes), !move.isLinked || found.service == "quic",
+      (found.details?["quic.connection"].count ?? 0) == (move.isLinked ? 1 : 0), abs(start - Double(moved.firstMicrosecond)) < tolerance,
+      abs(start + found.duration * 1e6 - Double(moved.lastMicrosecond)) < tolerance
+    else { return report("The flow of a moved connection is \(found), expected \(moved)") }
+    movedFlows += 1
   }
 
   private func compare(_ expected: ExpectedFlow, _ found: Observed) {
@@ -193,7 +231,7 @@ final class Verifier: @unchecked Sendable {
       let wanted = wanted(match.expected)
       // SwiftFlow reports an unanswered DNS query after ten seconds.
       guard
-        final || (found.count >= wanted.count && match.expected.lastMicrosecond + 60_000_000 < clock)
+        final || (found.count >= wanted.count && match.expected.endMicrosecond + 60_000_000 < clock)
       else { return false }
       transactions[match.uid] = nil
       guard !match.expected.edited else { return true }
@@ -236,7 +274,7 @@ final class Verifier: @unchecked Sendable {
           }
         }
         if ["smtp", "imap", "pop3"].contains(item.kind) {
-          let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"] == nil ? 0 : 1)
+          let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"].map { $0.components(separatedBy: ", ").count } ?? 0)
           if twin.files.count != count {
             report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has \(twin.files.count) files, expected \(count)")
           }
@@ -280,8 +318,9 @@ final class Verifier: @unchecked Sendable {
   /// The types whose truth records name every file.
   private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data"]
   private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
-    found.files.first { $0.fromClient == fromClient }.map {
-      ([$0.sha256, "\($0.totalBytes)"] + [$0.name].compactMap { $0 }).joined(separator: " ")
+    found.files.first { $0.fromClient == fromClient }.map { file in
+      let seen = file.missingBytes.map { "\(file.totalBytes - $0)/" } ?? ""
+      return ([file.sha256.isEmpty ? "-" : file.sha256, "\(seen)\(file.totalBytes)"] + [file.name].compactMap { $0 }).joined(separator: " ")
     }
   }
 
@@ -289,9 +328,9 @@ final class Verifier: @unchecked Sendable {
   private static func field(_ name: String, of found: SwiftFlowCore.Transaction) -> String? {
     if let field = details[found.type]?[name] { return found.bufferText(field) }
     return switch name {
-    case "message_file": found.files.first { $0.mimeType == "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes)" }
+    case "message_file": found.files.first { $0.mimeType == "message/rfc822" && $0.name == nil }.map { "\($0.sha256) \($0.totalBytes)" }
     case "attachments":
-      found.files.filter { $0.mimeType != "message/rfc822" }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
+      found.files.filter { $0.name != nil }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
         .joined(separator: ", ")
     case "sent_file": file(true, of: found)
     case "received_file": file(false, of: found)
@@ -366,6 +405,7 @@ final class Verifier: @unchecked Sendable {
     lock.withLock {
       settle(final: true)
       for flow in expected.values.joined() { report("\(flow.name) flow \(flow.id) is missing") }
+      for move in moves.values.joined() { report("The second flow of a connection is missing: \(move)") }
       for flow in observed.values.joined() { report("Unexpected flow \(flow)") }
       for list in transactions.values {
         report("Transaction without a flow: \(list[0].type) \(list[0].query ?? "")")

@@ -62,7 +62,7 @@ struct QUICModel: ProtocolModel {
       + "handshake.hello-retry handshake.unanswered early-data.accepted early-data.rejected certificate.client "
       + "ticket.new alert.handshake_failure alert.no_application_protocol alert.bad_certificate",
     "RFC 8446 section 4.2.7": "group.x25519 group.secp256r1 group.secp384r1 group.x25519-mlkem768",
-    "RFC 9002": "loss.probe loss.retransmission", "RFC 9000 section 9": "path.new-id path.migration path.preferred-address",
+    "RFC 9002": "loss.probe loss.retransmission", "RFC 9000 section 9": "path.new-id path.rebinding path.migration path.preferred-address",
     "RFC 9114": "application.h3 stream.concurrent stream.cancelled stream.refused stream.early-answer connection.shutdown",
     "RFC 9114 section 6.2": "stream.control stream.push stream.push-refused stream.unknown",
     "RFC 9114 section 7.2":
@@ -209,6 +209,36 @@ struct QUICModel: ProtocolModel {
       session.quic.change(to: new, from: 0)
       session.out.cover("path.new-id")
       try session.run(Web("GET", "/", down: 500))
+    },
+    recipe("rebinding", 20, { options, _ in options.canMove = true }) { session in
+      try session.run(Web("GET", "/", down: 3000))
+      // A router on the way forgets the quiet client and then gives it another port.
+      try session.quic.move(pause: 25_000_000)
+      let news = Web("GET", "/news", down: 20_000)
+      let stream = try session.ask(news)
+      try session.quic.flush(false)
+      let value = session.out.rng.bytes(8)
+      try session.quic.probe(true, [0x1a] + value, "PATH_CHALLENGE")
+      try session.quic.probe(false, [0x1b] + value, "PATH_RESPONSE")
+      try session.answer([(news, stream)])
+      session.out.cover("path.rebinding")
+    },
+    recipe("migration", 20, { options, _ in (options.clientID, options.canMove) = (8, true) }) { session in
+      let client = session.quic.newIdentifier(false)
+      try session.quic.flush(false)
+      let server = session.quic.newIdentifier(true)
+      try session.quic.flush(true)
+      try session.run(Web("GET", "/", down: 5000))
+      // The client changes the network, and nobody can link the two paths by their IDs.
+      try session.quic.move(pause: 200_000)
+      session.quic.change(to: server, from: 0)
+      session.quic.change(client: client, from: 0)
+      let (first, second) = (session.out.rng.bytes(8), session.out.rng.bytes(8))
+      try session.quic.probe(false, [0x1a] + first, "PATH_CHALLENGE")
+      try session.quic.probe(true, [0x1b] + first + [0x1a] + second, "PATH_RESPONSE")
+      try session.quic.probe(false, [0x1b] + second, "PATH_RESPONSE")
+      session.out.cover("path.new-id", "path.migration")
+      try session.run(Web("POST", "/save", up: 30_000, down: 5000))
     },
     recipe("stateless-reset", 5) { session in
       try session.run(Web("GET", "/", down: 500))
@@ -548,7 +578,7 @@ struct HTTP3Session: WebSession {
     out.cover("stream.concurrent")
   }
 
-  private mutating func answer(_ open: [(Web, Int)]) throws {
+  mutating func answer(_ open: [(Web, Int)]) throws {
     try confirm()
     read(true)
     for (web, stream) in open {

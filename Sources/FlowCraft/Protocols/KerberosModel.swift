@@ -117,11 +117,6 @@ struct KerberosModel: ProtocolModel {
             DER.context(2, encrypted(18, 100, &rng)))))
   }
 
-  /// A signed but readable token of RFC 4121 with the security layers of one side.
-  static func wrapped(_ layers: [UInt8], fromServer: Bool, _ rng: inout FixtureRandom) -> [UInt8] {
-    [5, 4, fromServer ? 1 : 0, 0xff, 0, 12, 0, 0] + Array(repeating: 0, count: 8) + layers + rng.bytes(12)
-  }
-
   private enum Option {
     static let forwardable: UInt32 = 1 << 30
     static let forwarded: UInt32 = 1 << 29

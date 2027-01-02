@@ -31,7 +31,13 @@ extension DecodeCoverage {
   }
 
   /// The kind of a message, if its parts say what they should.
-  static func content(_ message: MIMEEntity, escapedLines: Int = 0) -> String {
+  private static func contents(_ message: MIMEEntity, escapedLines: Int = 0) -> [String] {
+    let kind = content(message, escapedLines: escapedLines)
+    let parts = kind == "content.several-files" ? ["content.attachment", "content.forwarded", "content.quoted-printable"] : []
+    return [kind] + parts + (message.source.count > 4 << 20 ? ["content.large"] : [])
+  }
+
+  private static func content(_ message: MIMEEntity, escapedLines: Int) -> String {
     let unread = "content.unread"
     guard message.messageID?.hasSuffix("@example.test") == true, message.addresses("From").count == 1,
       message.addresses("To").first?.domain != nil
@@ -52,6 +58,13 @@ extension DecodeCoverage {
         return message.text?.contains("\r\n.\r\n.hidden\r\n..two\r\n") == true ? "content.dot-stuffed" : unread
       }
       return message.text?.contains("quick brown fox") == true ? "content.text" : unread
+    }
+    if parts.count == 5 {
+      let names = message.allParts.compactMap(\.fileName)
+      let isRead = parts[2].text?.hasPrefix("Größe;1=1;ja\r\n") == true && parts[4].parts.isEmpty
+      return isRead && message.isComplete
+        && names == ["report.pdf", "prices.csv", "notes.txt", "original.eml", "photo.png"]
+        ? "content.several-files" : unread
     }
     guard message.isComplete, parts.count == 2, let last = parts.last else { return unread }
     switch (type.value, last.contentType.value) {
@@ -137,7 +150,7 @@ extension DecodeCoverage {
           if command.verb == "EHLO", reply.extensions["LIMITS"] == ["RCPTMAX=100"] { shown.insert("extension.limits") }
           if command.verb == "RCPT" { if reply.isError { refused += 1 } else { accepted += 1 } }
         case .message(let message):
-          shown.insert(content(message.entity, escapedLines: message.escapedLineCount))
+          shown.formUnion(contents(message.entity, escapedLines: message.escapedLineCount))
           if accepted > 1 { shown.insert("recipient.several") }
           if accepted > 0, refused > 0 { shown.insert("recipient.partly-refused") }
         case .login(let login, _): note(login, &shown)
@@ -183,7 +196,7 @@ extension DecodeCoverage {
           if capabilities["EXPIRE"] == ["NEVER"] { shown.insert("extension.expire") }
           if capabilities["IMPLEMENTATION"] == ["Bench"] { shown.insert("extension.implementation") }
           if command.verb == "RETR", let message = response.message {
-            shown.insert(content(message, escapedLines: response.content?.escapedLineCount ?? 0))
+            shown.formUnion(contents(message, escapedLines: response.content?.escapedLineCount ?? 0))
           }
           if command.verb == "TOP", response.message?.header("Subject") != "Preview" { shown.insert("content.unread") }
         case .login(let login, _): note(login, &shown)
@@ -211,7 +224,7 @@ extension DecodeCoverage {
           if command.isUID { shown.insert("command.UID") }
           for literal in command.literals {
             shown.insert(literal.isSynchronizing ? "literal.client" : "literal.nonsynchronizing")
-            if command.name == "APPEND" { shown.insert(content(MIMEEntity(literal.bytes))) }
+            if command.name == "APPEND" { shown.formUnion(contents(MIMEEntity(literal.bytes))) }
           }
         case .response(let response):
           if let status = response.status {
@@ -241,7 +254,7 @@ extension DecodeCoverage {
               shown.insert("fetch.headers")
             }
             if section.origin == 0, section.content.count == 20 { shown.insert("fetch.partial") }
-            if let message = section.entity { shown.formUnion(["fetch.body", content(message)]) }
+            if let message = section.entity { shown.formUnion(["fetch.body"] + contents(message)) }
           }
         case .login(let login, _):
           note(login, &shown)

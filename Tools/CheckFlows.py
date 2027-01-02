@@ -79,6 +79,8 @@ class Flow:
     def __init__(self, truth):
         self.truth = truth
         self.packets = []
+        # The packets after the client took another port. They are also in `packets`.
+        self.moved = []
 
 
 def read(path):
@@ -141,7 +143,13 @@ def assign(capture, truths):
         index[
             truth["transport"], truth["client"], truth["clientPort"], truth["server"],
             truth["serverPort"],
-        ].append(flow)
+        ].append((flow, truth, flow.packets))
+        if later := truth.get("moved"):
+            check(later["clientPort"] != truth["clientPort"], "a move to the same port")
+            index[
+                truth["transport"], truth["client"], later["clientPort"], truth["server"],
+                truth["serverPort"],
+            ].append((flow, later, flow.moved))
     parts = {}
     count = 0
     for time, size, frame in read(capture):
@@ -164,22 +172,34 @@ def assign(capture, truths):
                 name, addresses[order[0]], ports[order[0]], addresses[order[1]], ports[order[1]],
             )
             found = [
-                flow for flow in index.get(key, [])
-                if flow.truth["firstMicrosecond"] <= time <= flow.truth["lastMicrosecond"]
+                item for item in index.get(key, [])
+                if item[1]["firstMicrosecond"] <= time <= item[1]["lastMicrosecond"]
             ]
             if found:
                 break
         check(len(found) == 1, f"packet {count} belongs to {len(found)} flows")
-        found[0].packets.append(
-            Packet(time, server, seq, ack, flags, payload, size, bad or truncated, fragment,
-                   *extra)
-        )
+        packet = Packet(time, server, seq, ack, flags, payload, size, bad or truncated, fragment, *extra)
+        flow, _, packets = found[0]
+        flow.packets.append(packet)
+        if packets is not flow.packets:
+            packets.append(packet)
     return flows, count
 
 
 def check_totals(flow):
+    if moved := flow.truth.get("moved"):
+        whole, later = flow.packets, flow.moved
+        check(later and whole[-len(later):] == later, "a client goes back to its first port")
+        check((later[0].time, later[-1].time) == (moved["firstMicrosecond"], moved["lastMicrosecond"]), "wrong times of a move")
+        check_sides(later, moved)
+        check_sides(whole[:-len(later)], flow.truth)
+    else:
+        check_sides(flow.packets, flow.truth)
+
+
+def check_sides(packets, truth):
     for side, server in (("fromClient", False), ("fromServer", True)):
-        mine = [packet for packet in flow.packets if packet.server == server]
+        mine = [packet for packet in packets if packet.server == server]
         found = {
             "packets": len(mine),
             "frameBytes": sum(packet.size for packet in mine),
@@ -189,7 +209,7 @@ def check_totals(flow):
         later = sum(packet.fragment == 2 for packet in mine)
         if later:
             found["laterFragments"] = later
-        check(found == flow.truth[side], f"{side} is {found}, expected {flow.truth[side]}")
+        check(found == truth[side], f"{side} is {found}, expected {truth[side]}")
 
 
 def streams(flow):
@@ -604,7 +624,8 @@ def check_flow(flow, proven):
     truth = flow.truth
     check(flow.packets, "no packets")
     check_totals(flow)
-    check(flow.packets[-1].time == truth["lastMicrosecond"], "wrong last time")
+    last = flow.packets[-len(flow.moved) - 1]
+    check(last.time == truth["lastMicrosecond"], "wrong last time")
     if truth["edited"]:
         return "edited"
     check(not any(packet.bad for packet in flow.packets), "a checksum is wrong")

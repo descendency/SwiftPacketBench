@@ -115,6 +115,22 @@ def check_connection(flow, records, has_keys, row, differences):
         differences.add("conn.log service", flow, service, row.get("service"))
 
 
+def check_move(flow, moved, row, first, differences):
+    """The second flow of a QUIC connection whose client took another port."""
+    expected = {"conn_state": "SF"}
+    # Without the keys, a client that takes another connection ID as well is a stranger.
+    expected |= {"service": "quic", "details": {"quic.connection": [first]}} if first else {"details": None}
+    for name, side in (("orig", "fromClient"), ("resp", "fromServer")):
+        expected[f"{name}_bytes"] = moved[side]["payloadBytes"]
+        expected[f"{name}_pkts"] = moved[side]["packets"]
+    for field, value in expected.items():
+        if row.get(field) != value:
+            differences.add(f"conn.log {field} after a move", flow, value, row.get(field))
+    start, end = moved["firstMicrosecond"], moved["lastMicrosecond"]
+    if abs((row["ts"] - EPOCH) * 1e6 - start) > 2 or abs(row.get("duration", 0) * 1e6 - (end - start)) > 2:
+        differences.add("conn.log times after a move", flow, (start, end), (row["ts"], row.get("duration")))
+
+
 def check_rows(log, flow, expected, found, differences):
     """Compare the named fields without order, and name the first field that differs."""
     left = []
@@ -148,7 +164,10 @@ def expected_rows(flow, records):
         for name in ("sent_file", "received_file", "message_file", "attachments"):
             for text in filter(None, values.pop(name, "").split(", ")):
                 sha256, size, *rest = text.split(" ", 2)
-                row = {"sha256": sha256, "total_bytes": int(size), "filename": rest[0] if rest else None}
+                # The bytes that were moved come first if they are not the whole file.
+                seen, _, total = size.rpartition("/")
+                row = {"sha256": None if sha256 == "-" else sha256, "total_bytes": int(total),
+                       "missing_bytes": int(total) - int(seen) if seen else None, "filename": rest[0] if rest else None}
                 if name in ("sent_file", "received_file"):
                     row["is_orig"] = name == "sent_file"
                 rows["files"].append(row)
@@ -234,6 +253,9 @@ def check_eve(events, logs, differences):
     for kind, (log, names) in EVE.items():
         rows = collections.Counter()
         for row in logs[log]:
+            if kind == "fileinfo":
+                # EVE counts the bytes that were moved, and not the whole file.
+                row = row | {"total_bytes": row["total_bytes"] - (row.get("missing_bytes") or 0)}
             ports = () if kind == "fileinfo" else (row["id.orig_h"], row["id.orig_p"])
             rows[json.dumps([*ports, *(value({"x": row.get(name)}, "x") for name in names.values())])] += 1
         for text in (rows - kinds[kind]).elements():
@@ -270,6 +292,12 @@ def compare(truth, folder, has_keys):
             continue
         row = connections[name].pop(0)
         uid = row["uid"]
+        if moved := flow.get("moved"):
+            later = connections[name[:2] + (moved["clientPort"],) + name[3:]]
+            if later:
+                check_move(flow, moved, later.pop(0), uid if has_keys or "path.migration" not in flow["behaviours"] else None, differences)
+            else:
+                differences.add("conn.log missing record", flow, moved, None)
         mine = {log: records.pop((log, uid), []) for log in LOGS}
         # Only the author of an edit can say what a monitor should report, so show it.
         if flow["edited"]:
@@ -305,8 +333,47 @@ def compare(truth, folder, has_keys):
     return flows, logs, edited, differences
 
 
+def check_samples(wanted, packets, counters):
+    """Compare sflow.log and sflow_counters.log with what a switch sent, and return the number of records."""
+    # The columns of both logs by the names of the truth. Everything else is in the details.
+    columns = {
+        "packet": {"source": "id.orig_h", "sourcePort": "id.orig_p", "destination": "id.resp_h", "destinationPort": "id.resp_p",
+                   "tos": "tos", "octets": "orig_ip_bytes", "sampling": "sampling"},
+        "counters": {"sourceIndex": "source_index", "interface": "interface", "name": "name", "speed": "speed",
+                     "inOctets": "in_bytes", "outOctets": "out_bytes", "inUnicast": "in_unicast",
+                     "inMulticast": "in_multicast", "inBroadcast": "in_broadcast", "outUnicast": "out_unicast"}}
+    protocols = {"1": "icmp", "6": "tcp", "17": "udp", "58": "icmp"}
+    for kind, rows in (("packet", packets), ("counters", counters)):
+        items = [item["fields"] for item in wanted if item["kind"] == kind]
+        if len(items) != len(rows):
+            return f"{len(rows)} {kind} instead of {len(items)}"
+        for fields, row in zip(items, rows):
+            fields, details = dict(fields), {name: ",".join(values) for name, values in row.get("details", {}).items()}
+            expected = {column: fields.pop(name, None) for name, column in columns[kind].items()}
+            if kind == "packet":
+                expected["proto"] = protocols[fields.pop("protocol")]
+                expected["orig_pkts"] = "1"
+                flags = int(fields.pop("tcpFlags", "0"))
+                expected["orig_flags"] = "".join(letter for bit, letter in enumerate("FSRPAUEC") if flags >> bit & 1) or None
+                for name in ("input", "output"):
+                    number, seen = fields.pop(name, None), row.get(name)
+                    # The name of an interface comes with its first counters.
+                    if seen not in (number, number and f"eth{int(number) - 1}"):
+                        return f"{name} is {seen}, expected {number}"
+            else:
+                expected["source_type"] = ("interface", "vlan", "entity")[int(fields.pop("sourceType"))]
+            for name, value in expected.items():
+                seen = row.get(name)
+                if (None if seen in (None, "") else str(seen)) != value:
+                    return f"{name} is {seen}, expected {value}"
+            for name, value in fields.items():
+                if details.get(name) != value:
+                    return f"{name} is {details.get(name)}, expected {value}"
+    return len(packets) + len(counters)
+
+
 def check_exports(options, path, folder):
-    """Compare netflow.log with what a router or probe sent, and return the number of records."""
+    """Compare netflow.log or the logs of sFlow with what a device sent, and return the number of records."""
     settings = json.loads(path.read_text())
     capture, truth = folder / f"{path.stem}.pcap", folder / f"{path.stem}.jsonl"
     subprocess.run(
@@ -321,6 +388,8 @@ def check_exports(options, path, folder):
 
     reasons = (None, "idle", "active", "end", "forced", "resources")
     wanted = [item for item in read(truth) if not item.get("lost") and not item.get("unread")]
+    if settings["format"] == "sflow":
+        return check_samples(wanted, read(logs / "sflow.log"), read(logs / "sflow_counters.log"))
     found = read(logs / "netflow.log")
     if len(wanted) != len(found):
         return f"{len(found)} records instead of {len(wanted)}"

@@ -79,6 +79,10 @@ struct FrameWriter {
     pseudo = Self.sum(from.bytes[...]) + Self.sum(to.bytes[...]) + UInt64(proto)
   }
 
+  mutating func setPort(_ port: UInt16, ofSource: Bool) {
+    Self.put(port, &header, (v6 ? 54 : 34) + (ofSource ? 0 : 2))
+  }
+
   private static func sum(_ bytes: ArraySlice<UInt8>) -> UInt64 {
     bytes.withUnsafeBytes { raw in
       var total: UInt64 = 0

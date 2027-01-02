@@ -39,6 +39,7 @@ struct SSHOptions {
     case failure, partial, banner
   }
   enum Activity {
+    case sftpReadResumed, sftpReadUnordered, sftpWriteResumed, sftpRewrite
     case shell, exec, failedExec, killed, sftpRead, sftpWrite, sftpList, scp, subsystemRefused
     case localForward, refusedForward, remoteForward, streamForward, agent, x11
     case keepAlive, hostKeys, multiplexed, bulk, ping
@@ -665,7 +666,7 @@ struct SSHSession {
       opened[channel.toClient]?.bytes[0] += 1
       note("shell.keystrokes")
       try close(channel)
-    case .sftpRead, .sftpWrite, .sftpList:
+    case .sftpRead, .sftpWrite, .sftpList, .sftpReadResumed, .sftpReadUnordered, .sftpWriteResumed, .sftpRewrite:
       try transfer(activity)
     case .scp:
       let channel = try open("session")
@@ -806,6 +807,46 @@ struct SSHSession {
       try call(
         17, text("missing"), 101, number(2) + text("No such file") + text(""), ("STAT missing", "No such file", true))
       note("sftp.list", "sftp.error")
+    } else if activity != .sftpRead && activity != .sftpWrite {
+      // A part of the file, or its blocks in another order than usual.
+      let reads = activity == .sftpReadResumed || activity == .sftpReadUnordered
+      let size = 90_000
+      let isNew = activity == .sftpRewrite
+      if !isNew {
+        try call(
+          17, text("data.csv"), 105, number(1) + be(UInt64(reads ? size : 40_000)), ("STAT data.csv", "OK", false))
+      }
+      try call(3, text("data.csv") + number(reads ? 1 : isNew ? 0x1a : 2) + number(0), 102, handle)
+      let places: [(Int, Int)] =
+        switch activity {
+        case .sftpReadResumed: [(50_000, 30_000), (80_000, 10_000)]
+        case .sftpReadUnordered: [(30_000, 30_000), (60_000, 30_000), (0, 30_000)]
+        case .sftpWriteResumed: [(40_000, 30_000), (70_000, 20_000)]
+        default: [(0, 30_000), (30_000, 30_000), (0, 100), (60_000, 20_000)]
+        }
+      var file = MovedFile(name: "data.csv", size: isNew ? 0 : reads ? size : 40_000)
+      var requests = [(number: Int, place: Int, data: [UInt8])]()
+      for (place, count) in places {
+        let bytes = out.rng.bytes(count)
+        file.add(Content(bytes), at: place)
+        id += 1
+        requests.append((id, place, bytes))
+        let offset = be(UInt64(place))
+        try data(
+          channel, false,
+          reads
+            ? packet(5, number(id) + handle + offset + number(count)) : packet(6, number(id) + handle + offset + vector32(bytes)))
+      }
+      // All were asked before the first answer, and a server with several disks may answer the last one first.
+      for request in activity == .sftpReadUnordered ? requests.reversed() : requests {
+        try data(
+          channel, true,
+          reads ? packet(103, number(request.number) + vector32(request.data)) : packet(101, number(request.number) + done))
+      }
+      try call(4, handle, 101, done)
+      inside("sftp", "OPEN data.csv", "OK", .ok, [reads ? "received_file" : "sent_file": file.text!])
+      note(reads ? "sftp.read" : "sftp.write")
+      note(activity == .sftpReadUnordered ? "sftp.unordered" : isNew ? "sftp.rewritten" : "sftp.resumed")
     } else {
       let reads = activity == .sftpRead
       let size = min(max(1, reads ? out.downSize() : out.upSize()), TLSSession.largestBody)

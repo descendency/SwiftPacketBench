@@ -1,0 +1,6 @@
+{
+  "format": "sflow",
+  "sampling": 20,
+  "counterSeconds": 5,
+  "extendedRecords": true
+}

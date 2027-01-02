@@ -152,9 +152,9 @@ struct IMAPModel: ProtocolModel {
     }
 
     /// Reads whole messages, which arrive as literals.
-    mutating func read(_ kinds: [MailMessage], peek: Bool = false) {
+    mutating func read(_ kinds: [MailMessage], size: Int? = nil, peek: Bool = false) {
       for (index, kind) in kinds.enumerated() {
-        let size = out.downSize()
+        let size = size ?? out.downSize()
         let mail = kind.mail(size: size, &out.rng)
         let message = mail.content
         self.mail = mail.fields
@@ -164,7 +164,8 @@ struct IMAPModel: ProtocolModel {
         run(
           "UID FETCH \(index + 1) (UID BODY\(peek ? ".PEEK" : "")[])", body: body,
           pause: index == 0 ? 0 : out.pause())
-        out.cover("literal.server", "fetch.body", kind.behaviour)
+        out.cover("literal.server", "fetch.body")
+        for name in kind.shown { out.cover(name) }
       }
     }
 
@@ -258,7 +259,11 @@ struct IMAPModel: ProtocolModel {
       }
     },
     inbox("content.structured", 20) {
-      $0.read([.plain, .alternative, .attachment, .related, .calendar, .forwarded], peek: true)
+      $0.read([.plain, .alternative, .attachment, .related, .calendar, .forwarded, .files], peek: true)
+    },
+    inbox("content.large", 5) { session in
+      session.read([.files], size: MailMessage.large)
+      session.out.cover("content.large")
     },
     inbox("content.special", 20) {
       $0.read([.quotedPrintable, .report, .receipt, .pgpSigned, .smimeSigned, .dkim])

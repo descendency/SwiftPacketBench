@@ -165,6 +165,22 @@ struct TLSModel: ProtocolModel {
       $0.browser = false
       $0.alpn = "http/1.1"
     },
+    older("tls12.cbc-sha256", 10) {
+      $0.suite = .keyCBC256
+      $0.browser = false
+      $0.alpn = "http/1.1"
+    },
+    older("tls12.cbc-sha384", 10) {
+      $0.suite = .rsaCBC384
+      $0.browser = false
+      $0.alpn = "http/1.1"
+    },
+    older("tls12.ccm8", 5) {
+      $0.suite = .ccm8
+      $0.key = .p256
+      $0.browser = false
+      $0.alpn = nil
+    },
     older("tls12.rsa", 40) {
       $0.suite = .keyRSA
       $0.browser = false
@@ -236,6 +252,19 @@ struct TLSModel: ProtocolModel {
       $0.version = 0x0301
       $0.suite = .triple
       $0.key = .rsa(2048)
+      $0.alpn = nil
+    },
+    recipe("tls10.rc4-md5", 2) {
+      $0.version = 0x0301
+      $0.suite = .rc4MD5
+      $0.key = .rsa(1024)
+      $0.alpn = nil
+    },
+    recipe("ssl3.3des", 2) {
+      $0.version = 0x0300
+      $0.suite = .triple
+      $0.key = .rsa(1024)
+      $0.sendsName = false
       $0.alpn = nil
     },
     recipe("ssl3", 2) {

@@ -386,7 +386,9 @@ class QUIC:
                 self.server_id = target
                 self.seen.add("path.new-id")
         else:
-            need(target == self.client_id, "an unknown client ID")
+            if target != self.client_id:
+                need(target in self.new_ids[0], "an unknown client ID")
+                self.client_id = target
         self.seen.add("packet.1-rtt")
         self.open(side, SHORT, data, start, start + 1 + size, len(data))
         return len(data)
@@ -561,8 +563,9 @@ class QUIC:
 
     def on_RETIRE_CONNECTION_ID(self, side, level, kind, reader):
         number = varint(reader)
-        need(number not in self.retired and side == 0 and number == 0 and self.server_id in self.new_ids[1], "a bad retirement")
-        self.retired.add(number)
+        current = self.client_id if side else self.server_id
+        need((side, number) not in self.retired and number == 0 and current in self.new_ids[1 - side], "a bad retirement")
+        self.retired.add((side, number))
 
     def on_PATH_CHALLENGE(self, side, level, kind, reader):
         self.challenge = (side, reader.take(8))
@@ -1175,6 +1178,11 @@ class QUIC:
 def check_quic(flow, log):
     quic = QUIC(log)
     for packet in flow.packets:
+        before = quic.server_id
         quic.datagram(int(packet.server), packet.payload)
+        if flow.moved and packet is flow.moved[0]:
+            need(not packet.server and quic.confirmed, "only a client moves, and after the handshake")
+            need(12 not in quic.parameters[1], "a move that the server forbids")
+            quic.seen.add("path.rebinding" if before == quic.server_id else "path.migration")
         quic.after(int(packet.server))
     return quic.finish()

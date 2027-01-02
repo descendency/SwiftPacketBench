@@ -5,6 +5,7 @@ import SwiftPacketCore
 
 struct ExportReport: Encodable {
   let workers, records, lost, unread, missed: Int
+  var counters: Int?
 }
 
 /// Compares the flow records that SwiftFlow reads from NetFlow or IPFIX messages with the truth of the exporter.
@@ -14,6 +15,7 @@ func checkExports(_ capture: URL, truth: URL, settings: ExportSettings, workers:
     var weirds = [String: Int]()
   }
   let decoder = JSONDecoder()
+  if settings.format == .sflow { return try await checkSamples(capture, truth: truth, settings: settings, workers: workers) }
   let expected = try Data(contentsOf: truth).split(separator: 10).map {
     try decoder.decode(ExportedRecord.self, from: Data($0))
   }
@@ -120,4 +122,137 @@ private func difference(_ want: ExportedRecord, _ got: ExportedFlow, _ settings:
   }
   checks += [("start", isNear(got.start, want.firstMillisecond)), ("end", isNear(got.end, want.lastMillisecond))]
   return checks.first { !$0.1 }?.0
+}
+
+// MARK: - sFlow
+
+/// Compares the packets and counters that SwiftFlow reads from sFlow datagrams with those that the agent sent.
+private func checkSamples(
+  _ capture: URL, truth: URL, settings: ExportSettings, workers: [Int]
+) async throws -> [ExportReport] {
+  final class Results: @unchecked Sendable {
+    var packets = [[String: String]]()
+    var counters = [[String: String]]()
+    var problems = [String: Int]()
+    var missed = 0
+  }
+  let decoder = JSONDecoder()
+  let expected = try Data(contentsOf: truth).split(separator: 10).map {
+    try decoder.decode(SampledRecord.self, from: Data($0))
+  }
+  let arrived = expected.filter { $0.lost != true }
+  let engine = FlowEngine(
+    analyzers: AnalyzerRegistry(), configuration: .init(packetEvents: false, weirdDetection: true))
+  let agent = settings.exporter ?? "10.3.0.1"
+  var reports = [ExportReport]()
+  for count in workers {
+    let results = Results()
+    var bus = FlowEventBus()
+    bus.subscribe {
+      switch $0 {
+      case .exportedFlow(let flow, _):
+        results.packets.append(fields(flow))
+        if flow.details?["agent"] != [agent] || flow.exporter.address.description != agent || flow.uid == nil
+          || flow.domain != settings.domain ?? 1 || flow.packets != 1 || flow.format != "sflow"
+        {
+          results.problems["agent of a packet", default: 0] += 1
+        }
+      case .exportedCounters(let counters, _):
+        results.counters.append(fields(counters))
+        if counters.agent != agent || counters.uid == nil || counters.subAgent != settings.domain ?? 1 {
+          results.problems["agent of counters", default: 0] += 1
+        }
+      case .weird(let weird) where weird.name == Weird.Name.flowExportGap: results.missed += 1
+      case .weird(let weird): results.problems[weird.name, default: 0] += 1
+      case .flow(let flow) where flow.service != "sflow":
+        results.problems["service \(flow.service ?? "-")", default: 0] += 1
+      default: break
+      }
+    }
+    let reader = try CaptureFileReader(data: Data(contentsOf: capture))
+    defer { reader.close() }
+    if count == 0 {
+      _ = try await engine.run(reader.packets(), bus: bus)
+    } else {
+      _ = try await engine.runParallel(reader.packets(), bus: bus, workers: count)
+    }
+    for (kind, found) in [(SampledRecord.Kind.packet, results.packets), (.counters, results.counters)] {
+      let wanted = arrived.filter { $0.kind == kind }.map(\.fields)
+      for (number, (want, got)) in zip(wanted, found).enumerated() where want != got {
+        let names = Set(want.keys).union(got.keys).filter { want[$0] != got[$0] }.sorted()
+        let text = names.map { "\($0) is \(got[$0] ?? "-"), expected \(want[$0] ?? "-")" }.joined(separator: ", ")
+        throw Failure("\(kind.rawValue) \(number) with \(count) workers: \(text)")
+      }
+      guard wanted.count == found.count else {
+        throw Failure("\(wanted.count) \(kind.rawValue) expected, \(found.count) read with \(count) workers")
+      }
+    }
+    let lost = expected.count - arrived.count
+    guard results.problems.isEmpty else { throw Failure("Unexpected: \(results.problems)") }
+    guard results.missed == 0 || lost > 0, results.missed > 0 || lost < 10 else {
+      throw Failure("\(lost) samples lost, but \(results.missed) gaps")
+    }
+    reports.append(
+      ExportReport(
+        workers: count, records: results.packets.count, lost: lost, unread: 0, missed: results.missed,
+        counters: results.counters.count))
+  }
+  return reports
+}
+
+/// The details of a record with one value each, without the agent.
+private func plain(_ details: ProtocolDetails?) -> [String: String] {
+  var result = [String: String]()
+  for (name, values) in details?.values ?? [:] where name != "agent" { result[name] = values.joined(separator: ",") }
+  return result
+}
+
+/// A sampled packet by the names of the truth file.
+private func fields(_ flow: ExportedFlow) -> [String: String] {
+  var result = plain(flow.details)
+  result["source"] = flow.source.address.description
+  result["destination"] = flow.destination.address.description
+  result["sourcePort"] = String(flow.source.port)
+  result["destinationPort"] = String(flow.destination.port)
+  result["protocol"] = String(flow.transport.rawValue)
+  result["tos"] = flow.typeOfService.map(String.init)
+  result["octets"] = flow.bytes.map(String.init)
+  result["tcpFlags"] = flow.tcpFlags.map { String($0.rawValue) }
+  result["input"] = flow.input.map(String.init)
+  result["output"] = flow.output.map(String.init)
+  result["sampling"] = flow.samplingInterval.map(String.init)
+  // The names come with the first counters.
+  for (name, number) in [(flow.inputName, flow.input), (flow.outputName, flow.output)] {
+    if let name, name != "eth\(Int(number ?? 0) - 1)" { result["wrong name"] = name }
+  }
+  return result
+}
+
+private func fields(_ counters: ExportedCounters) -> [String: String] {
+  var result = plain(counters.details)
+  let types = ["interface": "0", "vlan": "1", "entity": "2"]
+  result["sourceType"] = types[counters.sourceType] ?? counters.sourceType
+  result["sourceIndex"] = String(counters.sourceIndex)
+  // The truth names only counters that differ from a fixed value.
+  if counters.sourceType == "vlan", result["discards"] == "0" { result["discards"] = nil }
+  for (number, name) in SFlowCounterRecord.ethernetNames.enumerated() where number != 1 && number != 12 {
+    if result[name] == String(number + 1) { result[name] = nil }
+  }
+  guard let interface = counters.interface else { return result }
+  result["interface"] = String(interface.index)
+  result["name"] = interface.name
+  result["speed"] = String(interface.speed)
+  result["inOctets"] = String(interface.inBytes)
+  result["outOctets"] = String(interface.outBytes)
+  result["inUnicast"] = String(interface.inUnicast)
+  result["inMulticast"] = String(interface.inMulticast)
+  result["inBroadcast"] = String(interface.inBroadcast)
+  result["outUnicast"] = String(interface.outUnicast)
+  let rest = [
+    interface.inDiscards, interface.inErrors, interface.inUnknownProtocols, interface.outMulticast,
+    interface.outBroadcast, interface.outDiscards, interface.outErrors,
+  ]
+  let isPlain = interface.type == 6 && interface.duplex == "full" && interface.isEnabled && interface.isUp
+  if !isPlain || interface.isPromiscuous || rest.contains(where: { $0 != 0 }) { result["wrong interface"] = "yes" }
+  return result
 }

@@ -13,7 +13,7 @@ let usage = """
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
   With --secrets, SwiftFlow gets the key log and must report what is inside encrypted connections.
-  With --exporter, it reads the NetFlow or IPFIX messages of that exporter and compares every flow record.
+  With --exporter, it reads the NetFlow, IPFIX or sFlow messages of that exporter and compares every record.
   With --live, it sends the packets on one network interface and captures them on another that is connected to it.
   At speed 1 it compares every record. At any other speed, or 0 for the highest, it measures what gets lost.
   With --coverage, the report shows which of the generated behaviours the records tell.
@@ -44,7 +44,7 @@ struct GeneratedPackets: AsyncSequence, AsyncIteratorProtocol, Sendable {
 
 struct Report: Encodable {
   let workers: Int
-  let flows, editedFlows, partialFlows, packets: Int
+  let flows, movedFlows, editedFlows, partialFlows, packets: Int
   let states, transactions: [String: Int]
   let edited: [String: String]
   let seconds: Double
@@ -193,7 +193,7 @@ func run(_ arguments: [String]) async throws -> any Encodable {
     #endif
     reports.append(
       Report(
-        workers: workerCount, flows: verifier.matched, editedFlows: verifier.editedFlows,
+        workers: workerCount, flows: verifier.matched, movedFlows: verifier.movedFlows, editedFlows: verifier.editedFlows,
         partialFlows: verifier.partialFlows,
         packets: packets, states: verifier.states, transactions: verifier.outcomes,
         edited: verifier.edited,
