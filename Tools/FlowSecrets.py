@@ -901,7 +901,7 @@ class SSH:
         self.rounds = 0
         self.channels = {}
         self.keystrokes = 0
-        self.sftp = {}
+        self.sftp, self.sizes, self.waiting_calls = {}, {}, {}
         self.wrong_guess = False
         self.inside = []
         self.tried = None
@@ -1299,9 +1299,11 @@ class SSH:
             self.asks.number(4)
             if kind == 6:
                 self.asks.vector(4)
-                need(self.asks.number(8) == len(self.moved), "a write at another place")
-                self.moved += self.asks.vector(4)
+                place = self.asks.number(8)
+                self.moved.add(place, self.asks.vector(4))
+            self.waiting_calls[bytes(body[:4])] = self.call, self.asks
             return
+        self.call, self.asks = self.waiting_calls.pop(bytes(body[:4]), (self.call, self.asks))
         names = {(5, 103): "read", (6, 101): "write", (12, 104): "list", (18, 101): "manage",
                  (13, 101): "manage", (14, 101): "manage"}
         if (self.call, kind) in names:
@@ -1317,22 +1319,69 @@ class SSH:
             if kind == 104:
                 answer.number(4)
                 response = answer.vector(4).decode()
+            elif kind == 105 and answer.number(4) & 1:
+                self.sizes[text[0]] = answer.number(8)
             elif kind == 101 and answer.number(4):
                 response = answer.vector(4).decode()
             self.record("sftp", " ".join([names[self.call], *text]), response, kind != 101 or not body[7])
         elif self.call in (3, 11):
-            self.moved, self.path, self.listed = b"", self.asks.vector(4).decode(), self.call == 11
+            self.path, self.listed = self.asks.vector(4).decode(), self.call == 11
+            self.moved = Moved(self.path, self.sizes.get(self.path, 0))
             self.reads = self.call == 3 and self.asks.number(4) == 1
         elif self.call == 5:
             self.asks.vector(4)
-            need(self.asks.number(8) == len(self.moved), "a read at another place")
-            self.moved += answer.vector(4)
+            self.moved.add(self.asks.number(8), answer.vector(4))
         elif self.call == 4:
             file = None
             if not self.listed:
-                file = f"{hashlib.sha256(self.moved).hexdigest()} {len(self.moved)} {self.path}"
+                file = self.moved.text()
+                back, twice, _ = self.moved.marks()
+                if back or twice:
+                    self.seen.add("sftp.rewritten" if twice else "sftp.unordered")
+                elif self.moved.parts[0][0]:
+                    self.seen.add("sftp.resumed")
             self.record("sftp", f"{'OPENDIR' if self.listed else 'OPEN'} {self.path}", "OK", True,
                         received_file=file if self.reads else None, sent_file=None if self.reads else file)
+
+
+class Moved:
+    """The parts of one file as they came."""
+
+    def __init__(self, name, size=0):
+        self.name, self.size, self.first_size, self.parts = name, size, size, []
+        self.cut = False
+
+    def add(self, place, data):
+        self.parts.append((place, data))
+
+    def resize(self, size):
+        self.cut = any(place + len(data) > size for place, data in self.parts)
+        self.parts = [(place, data[: max(0, size - place)]) for place, data in self.parts]
+        self.size = size
+
+    def marks(self):
+        """Whether a part lies before the end of the last one, and whether a byte came twice."""
+        back = any(a[0] + len(a[1]) > b[0] for a, b in zip(self.parts, self.parts[1:]))
+        seen, twice = bytearray(self.end()), False
+        for place, data in self.parts:
+            twice = twice or any(seen[place : place + len(data)])
+            seen[place : place + len(data)] = b"\1" * len(data)
+        return back, twice, sum(seen)
+
+    def end(self):
+        return max((place + len(data) for place, data in self.parts), default=0)
+
+    def text(self):
+        _, _, seen = self.marks()
+        if not seen:
+            return None
+        total = max(self.size, self.end())
+        if seen < total:
+            return f"- {seen}/{total} {self.name}".strip()
+        whole = bytearray(total)
+        for place, data in self.parts:
+            whole[place : place + len(data)] = data
+        return f"{hashlib.sha256(whole).hexdigest()} {total} {self.name}".strip()
 
 
 def check_ssh(client, server, marks, log):

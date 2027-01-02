@@ -1021,7 +1021,9 @@ class Share:
             fields.update(self.move(name, asked, body, failed))
         elif command == 5 and not failed:
             self.opened = body[64:80]
-            self.moved[self.opened] = [asked["detail"] or "", b"", b""]
+            size = int.from_bytes(body[48:56], "little")
+            if not (share or "").endswith("IPC$"):
+                self.moved[self.opened] = [FlowSecrets.Moved(asked["detail"] or "", size) for _ in range(2)]
         text = f"{'ERR' if failed else 'OK'} (0x{status:08x})"
         self.items.append(dict(item("smb", asked["text"], text, "error" if failed else "ok", fields), inside=sealed))
         if command == 4:
@@ -1035,20 +1037,33 @@ class Share:
         """Collect the contents of a file. Return its hashes at its end."""
         key = self.opened if asked["file"] == ANY else asked["file"]
         if key not in self.moved:
+            if name == "WRITE" and not failed:
+                need(not asked["offset"], "a write inside a pipe")
+                self.pipe(asked["body"][48:], 11)
+                self.seen.update({"pipe.messages", "rpc.bind"})
             return {}
-        parts = self.moved[key]
-        if name == "READ" and not failed and parts[1] is not None and asked["offset"] == len(parts[1]):
-            parts[1] += body[16:]
-        elif name == "WRITE":
-            if failed or parts[2] is None or asked["offset"] != len(parts[2]):
-                parts[2] = None
-            else:
-                parts[2] += asked["body"][48:]
+        read, written = self.moved[key]
+        if name == "READ" and not failed:
+            read.add(asked["offset"], body[16:])
+        elif name == "WRITE" and not failed:
+            written.add(asked["offset"], asked["body"][48:])
+        elif name == "SET_INFO" and not failed and asked["body"][2:4] == b"\1\x14":
+            written.resize(int.from_bytes(asked["body"][32:40], "little"))
         elif name == "CLOSE" and not failed:
             del self.moved[key]
-            return {
-                label: f"{hashlib.sha256(data).hexdigest()} {len(data)} {parts[0]}".strip()
-                for label, data in (("received_file", parts[1]), ("sent_file", parts[2])) if data}
+            back, _, seen = read.marks()
+            if seen and seen < read.size:
+                self.seen.add("read.parts")
+            if back:
+                self.seen.add("read.unordered")
+            back, twice, seen = written.marks()
+            if back or twice:
+                self.seen.add("write.rewritten" if twice else "write.unordered")
+            if written.cut:
+                self.seen.add("write.truncated")
+            if seen and written.first_size:
+                self.seen.add("write.append" if written.parts[0][0] == written.first_size else "write.patched")
+            return {label: file.text() for label, file in (("received_file", read), ("sent_file", written)) if file.text()}
         return {}
 
     def negotiated(self, asked, body):

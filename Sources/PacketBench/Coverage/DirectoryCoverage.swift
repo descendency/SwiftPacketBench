@@ -33,7 +33,7 @@ extension DecodeCoverage {
     "smb": Check(
       scope: [
         "async", "command", "compound", "context", "create", "dialect", "encryption", "info", "ioctl", "lock", "login",
-        "negotiate", "oplock", "read", "rpc", "session.logoff", "session.reauthenticated", "session.several-users",
+        "negotiate", "oplock", "read", "rpc", "pipe", "session.logoff", "session.reauthenticated", "session.several-users",
         "share", "signing", "status", "write",
       ],
       loose: ["create", "info", "read", "write"], observe: smb),
@@ -308,6 +308,9 @@ extension DecodeCoverage {
     var requests: [UInt64: SMB2Contents] = [:]
     var users = [String]()
     var shown = Set<String>()
+    var files: [SMB2FileID: (read: MovedParts, written: MovedParts)] = [:]
+    /// Which trees are pipes.
+    var pipes = Set<UInt32>()
 
     func note(_ received: SMB2Connection.Received) {
       let message = received.message
@@ -327,6 +330,8 @@ extension DecodeCoverage {
           if message.status == 0xC000_0120 { shown.insert("async.cancelled") }
         }
         reply(contents, to: requests[message.messageID])
+        if case .treeConnectReply(let share) = contents, share.kind == .pipe { pipes.insert(message.treeID) }
+        move(contents, requests[message.messageID], isPipe: pipes.contains(message.treeID))
         if case .failure = contents, command == .sessionSetup { shown.insert("login.failed") }
       } else {
         shown.insert("command." + commandNames[Int(command.rawValue)])
@@ -381,6 +386,24 @@ extension DecodeCoverage {
       case .write(_, let offset, _): if offset > 0 { shown.insert("write.several") }
       case .lock(_, let locks): for lock in locks { shown.insert("lock.\(lock.kind)") }
       case .setInfo(_, let level, _, let data): information(data, level, isChange: true)
+      default: break
+      }
+    }
+
+    func move(_ reply: SMB2Contents, _ request: SMB2Contents?, isPipe: Bool) {
+      switch (reply, request) {
+      case (.createReply(let answer), _):
+        if !isPipe { files[answer.file] = (MovedParts(size: answer.size), MovedParts(size: answer.size)) }
+      case (.readReply(let data), .read(let file, let offset, _)?):
+        if isPipe { shown.insert("pipe.messages") }
+        files[file]?.read.add(offset, data.count)
+      case (.writeReply, .write(_, 0, let data)?) where isPipe:
+        if case .pipe(let call)? = SMB2ControlData.parse(data, code: 0x0011_C017, isReply: false), case .bind = call.body {
+          shown.insert("rpc.bind")
+        }
+      case (.writeReply, .write(let file, let offset, let data)?): files[file]?.written.add(offset, data.count)
+      case (.empty, .setInfo(let file, let level, _, let data)?):
+        if case .endOfFile(let size)? = SMB2Information.parse(data, level) { files[file]?.written.resize(size) }
       default: break
       }
     }
@@ -450,6 +473,16 @@ extension DecodeCoverage {
     }
     let names: [UInt16: String] = [0x0202: "2.0.2", 0x0210: "2.1", 0x0300: "3.0", 0x0302: "3.0.2", 0x0311: "3.1.1"]
     if let dialect = connection.dialect { shown.insert("dialect.\(names[dialect]!)") }
+    for file in files.values {
+      if file.read.isPartial { shown.insert("read.parts") }
+      if file.read.goesBack { shown.insert("read.unordered") }
+      if file.written.goesBack && !file.written.repeats { shown.insert("write.unordered") }
+      if file.written.repeats { shown.insert("write.rewritten") }
+      if file.written.isCut { shown.insert("write.truncated") }
+      if let first = file.written.first, file.written.size > 0 {
+        shown.insert(first == file.written.size ? "write.append" : "write.patched")
+      }
+    }
     let known = Set(users)
     if known.count > 1 { shown.insert("session.several-users") }
     if known.count < users.count { shown.insert("session.reauthenticated") }
@@ -521,5 +554,39 @@ struct ServiceLogin {
     }
     guard let text = kerberos?.unwrap(token) else { return nil }
     return (text, GSSWrapToken(token)?.isSealed ?? true)
+  }
+}
+
+/// How the parts of a file were moved.
+struct MovedParts {
+  /// The size before the move.
+  let size: UInt64
+  private(set) var first: UInt64?
+  private(set) var goesBack = false
+  /// Some byte was moved twice.
+  private(set) var repeats = false
+  /// The file became shorter than what was written.
+  private(set) var isCut = false
+  private var ranges: [Range<UInt64>] = []
+  private var end: UInt64 = 0
+  init(size: UInt64) { self.size = size }
+
+  mutating func add(_ place: UInt64, _ count: Int) {
+    let range = place..<place + UInt64(count)
+    if first == nil { first = place } else if place < end { goesBack = true }
+    if ranges.contains(where: { $0.overlaps(range) }) { repeats = true }
+    if let last = ranges.last, last.upperBound == place { ranges[ranges.count - 1] = last.lowerBound..<range.upperBound } else { ranges.append(range) }
+    end = range.upperBound
+  }
+  mutating func resize(_ size: UInt64) { if ranges.contains(where: { $0.upperBound > size }) { isCut = true } }
+
+  /// Some bytes of the file were not moved.
+  var isPartial: Bool {
+    var reached: UInt64 = 0
+    for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if range.lowerBound > reached { return true }
+      reached = max(reached, range.upperBound)
+    }
+    return first != nil && reached < size
   }
 }

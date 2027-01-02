@@ -164,7 +164,10 @@ def expected_rows(flow, records):
         for name in ("sent_file", "received_file", "message_file", "attachments"):
             for text in filter(None, values.pop(name, "").split(", ")):
                 sha256, size, *rest = text.split(" ", 2)
-                row = {"sha256": sha256, "total_bytes": int(size), "filename": rest[0] if rest else None}
+                # The bytes that were moved come first if they are not the whole file.
+                seen, _, total = size.rpartition("/")
+                row = {"sha256": None if sha256 == "-" else sha256, "total_bytes": int(total),
+                       "missing_bytes": int(total) - int(seen) if seen else None, "filename": rest[0] if rest else None}
                 if name in ("sent_file", "received_file"):
                     row["is_orig"] = name == "sent_file"
                 rows["files"].append(row)
@@ -250,6 +253,9 @@ def check_eve(events, logs, differences):
     for kind, (log, names) in EVE.items():
         rows = collections.Counter()
         for row in logs[log]:
+            if kind == "fileinfo":
+                # EVE counts the bytes that were moved, and not the whole file.
+                row = row | {"total_bytes": row["total_bytes"] - (row.get("missing_bytes") or 0)}
             ports = () if kind == "fileinfo" else (row["id.orig_h"], row["id.orig_p"])
             rows[json.dumps([*ports, *(value({"x": row.get(name)}, "x") for name in names.values())])] += 1
         for text in (rows - kinds[kind]).elements():

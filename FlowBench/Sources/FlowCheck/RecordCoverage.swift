@@ -130,6 +130,10 @@ struct RecordView {
     return words
   }
   func has(_ field: TransactionField) -> Bool { records.contains { $0.buffers[field] != nil } }
+  /// Whether some file was moved only in part.
+  func has(partOf fromClient: Bool) -> Bool {
+    records.contains { $0.files.contains { $0.fromClient == fromClient && $0.missingBytes != nil } }
+  }
   func has(detail name: String) -> Bool { connection[name] != nil || records.contains { !$0.details[name].isEmpty } }
 }
 

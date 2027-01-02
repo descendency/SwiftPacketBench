@@ -165,12 +165,24 @@ extension DecodeCoverage {
     var programs: [UInt32: String] = [:]
     var files = [Bool: Set<String>]()
     var keys = 0
+    /// Places of the data that is asked for, and how the data came.
+    var places: [UInt32: UInt64] = [:]
+    var size: UInt64 = 0
+    var moved = MovedParts(size: 0)
 
     func note(_ packet: SFTPPacket) {
       switch packet.content {
-      case .read(_, _, let count): files[false, default: []].insert(count == 32000 ? "read" : "unread")
-      case .write(_, _, let bytes): files[false, default: []].insert(bytes.first == 0x5a ? "write" : "unread")
-      case .data(let bytes): files[true, default: []].insert(bytes.first == 0x5a ? "read" : "unread")
+      case .attributes(let attributes): size = attributes.size ?? 0
+      case .open: moved = MovedParts(size: size)
+      case .read(_, let place, _): places[packet.id!] = place
+      case .write(_, let place, let bytes): moved.add(place, bytes.count)
+      case .data(let bytes): if let id = packet.id, let place = places[id] { moved.add(place, bytes.count) }
+      default: break
+      }
+      switch packet.content {
+      case .read(_, _, let count): files[false, default: []].insert("read")
+      case .write(_, _, let bytes): files[false, default: []].insert("write")
+      case .data(let bytes): files[true, default: []].insert("read")
       case .names(let list) where list.count == 2 && list[1].name == "data.csv" && list[1].attributes.mode == 0o100644: shown.insert("sftp.list")
       case .result(.noSuchFile, _): shown.insert("sftp.error")
       case .rename("data.csv", "old.csv"), .remove("old.csv"), .makeDirectory("folder", _): files[false, default: []].insert("\(packet.id!)")
@@ -280,6 +292,9 @@ extension DecodeCoverage {
     if keys > 5 { shown.insert("shell.keystrokes") }
     for name in ["read", "write"] where files[false]?.contains(name) == true && (name == "write" || files[true]?.contains(name) == true) {
       shown.insert("sftp.\(name)")
+    }
+    if moved.repeats { shown.insert("sftp.rewritten") } else if moved.goesBack { shown.insert("sftp.unordered") } else if moved.first ?? 0 > 0 {
+      shown.insert("sftp.resumed")
     }
     if files[false, default: []].filter({ Int($0) != nil }).count == 3 { shown.insert("sftp.manage") }
 

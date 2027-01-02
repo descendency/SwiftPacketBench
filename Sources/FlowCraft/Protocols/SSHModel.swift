@@ -41,6 +41,10 @@ struct SSHModel: ProtocolModel {
     },
     recipe("sftp.read", 100) { $0.activities = [.sftpRead] },
     recipe("sftp.write", 80) { $0.activities = [.sftpWrite] },
+    recipe("sftp.read.resumed", 10) { $0.activities = [.sftpReadResumed] },
+    recipe("sftp.read.unordered", 30) { $0.activities = [.sftpReadUnordered] },
+    recipe("sftp.write.resumed", 10) { $0.activities = [.sftpWriteResumed] },
+    recipe("sftp.write.rewritten", 5) { $0.activities = [.sftpRewrite] },
     recipe("sftp.list", 60) { $0.activities = [.sftpList] },
     recipe("scp", 60) {
       $0.logins = [.publicKey]
@@ -171,7 +175,7 @@ struct SSHModel: ProtocolModel {
         ["channel.direct-streamlocal@openssh.com", "channel.tun@openssh.com"]
       ),
       ("draft-ietf-sshm-ssh-agent", ["channel.auth-agent@openssh.com", "request.auth-agent-req@openssh.com"]),
-      ("draft-ietf-secsh-filexfer-02", ["sftp.read", "sftp.write", "sftp.list", "sftp.manage", "sftp.error"]),
+      ("draft-ietf-secsh-filexfer-02", ["sftp.read", "sftp.write", "sftp.list", "sftp.manage", "sftp.error", "sftp.resumed", "sftp.unordered", "sftp.rewritten"]),
       ("OpenSSH scp", ["transfer.scp"]),
     ]
     return groups.flatMap { source, names in names.map { Behaviour(name: $0, source: source) } }

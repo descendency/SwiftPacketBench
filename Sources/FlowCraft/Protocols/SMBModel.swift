@@ -26,12 +26,13 @@ struct SMBModel: ProtocolModel {
     "MS-SMB2 2.2.13":
       "create.open create.new create.overwrite create.directory create.delete-on-close create.lease "
       + "create.durable create.maximal-access create.previous-version oplock.exclusive",
-    "MS-SMB2 2.2.19": "read.several read.large", "MS-SMB2 2.2.21": "write.several",
+    "MS-SMB2 2.2.19": "read.several read.large read.parts read.unordered",
+    "MS-SMB2 2.2.21": "write.several write.unordered write.rewritten write.patched write.append write.truncated",
     "MS-SMB2 2.2.26": "lock.shared lock.exclusive lock.unlock",
     "MS-SMB2 2.2.31":
       "ioctl.dfs-referral ioctl.pipe-transceive ioctl.validate-negotiate ioctl.copy-chunk "
       + "ioctl.resume-key ioctl.network-interfaces ioctl.reparse-point ioctl.trim",
-    "MS-RPCE": "rpc.bind",
+    "MS-RPCE": "rpc.bind pipe.messages",
     "MS-SMB2 2.2.35": "async.pending async.cancelled", "MS-SMB2 2.2.23": "oplock.break lease.break",
     "MS-FSCC 2.4":
       "info.file-all info.standard info.rename info.disposition info.end-of-file info.basic info.streams",
@@ -102,7 +103,7 @@ struct SMBModel: ProtocolModel {
     open.disposition = 2
     try session.run(session.create(name, open, file: file))
     session.out.cover("create.new")
-    try session.run(Session.change(1, 20, file, le(UInt64(size))))
+    try session.run(Session.resize(file, size))
     session.out.cover("info.end-of-file")
     var place = 0
     let block = session.block
@@ -114,6 +115,40 @@ struct SMBModel: ProtocolModel {
     }
     try session.flush(file)
     try session.run(session.close(file))
+  }
+
+  /// Reads these places of a file.
+  private static func read(_ session: inout SMBSession, _ name: String, _ size: Int, _ places: [(Int, Int)]) throws {
+    let bytes = session.out.rng.bytes(size / 1000 + 1000)
+    let file = session.file()
+    var open = Session.Open()
+    open.size = size
+    try session.run(session.create(name, open, file: file))
+    session.out.cover("create.open")
+    for (place, count) in places {
+      // Every place of the file has the same bytes each time.
+      let data = Content((place..<place + count).lazy.map { bytes[$0 / 1000] ^ UInt8(truncatingIfNeeded: $0) })
+      try session.run(session.read(file, at: place, count, data: data))
+      if place > 0 { session.out.cover("read.several") }
+      if count > 65536 { session.out.cover("read.large") }
+    }
+    try session.run(session.close(file))
+  }
+
+  /// Opens a file to write to it. It is new if it has no size.
+  private static func write(
+    _ session: inout SMBSession, _ name: String, size: Int = 0, _ body: (inout SMBSession, [UInt8]) throws -> Void
+  ) throws {
+    let file = session.file()
+    var open = Session.Open()
+    (open.disposition, open.size) = (size == 0 ? 2 : 1, size)
+    try session.run(session.create(name, open, file: file))
+    try body(&session, file)
+    try session.run(session.close(file))
+  }
+  private static func put(_ session: inout SMBSession, _ file: [UInt8], _ place: Int, _ count: Int) throws {
+    try session.run(session.write(file, at: place, Content(session.out.rng.bytes(count))))
+    if place > 0 { session.out.cover("write.several") }
   }
 
   /// One failed attempt to open a file.
@@ -187,6 +222,71 @@ struct SMBModel: ProtocolModel {
       for number in 0..<min(session.out.exchanges(), 100) { try download(&session, "reports\\file\(number).docx") }
     },
     share("write", 120) { try upload(&$0) },
+    // Most programs do not move a whole file from its start to its end.
+    share("read.preview", 60) { session in
+      // The start and the end of a large file tell its type and its length.
+      let size = 3_000_000
+      try read(&session, "holiday.mov", size, [(0, 65_536), (size - 65_536, 65_536), (4096, 8192), (1_000_000, 300_000)])
+      session.out.cover("read.parts", "read.unordered")
+    },
+    share("read.resumed", 10) { session in
+      try read(&session, "setup.iso", 900_000, [(500_000, 200_000), (700_000, 200_000)])
+      session.out.cover("read.parts")
+    },
+    share("read.unordered", 30) { session in
+      // The client asks for several blocks at once, and some of them twice.
+      try read(
+        &session, "database.mdb", 400_000,
+        [(200_000, 100_000), (0, 100_000), (300_000, 100_000), (50_000, 100_000), (100_000, 100_000)])
+      session.out.cover("read.unordered")
+    },
+    share("write.unordered", 30) { session in
+      // The header with the sizes comes last.
+      try write(&session, "backup.zip") { session, file in
+        for place in [70_000, 140_000, 512] { try put(&session, file, place, place == 512 ? 69_488 : 70_000) }
+        try put(&session, file, 0, 512)
+      }
+      session.out.cover("write.unordered", "create.new")
+    },
+    share("write.rewritten", 30) { session in
+      try write(&session, "report.docx") { session, file in
+        try put(&session, file, 0, 100_000)
+        try put(&session, file, 100_000, 30_000)
+        try put(&session, file, 0, 64)
+        try put(&session, file, 99_000, 2000)
+      }
+      session.out.cover("write.rewritten", "create.new")
+    },
+    share("write.patched", 20) { session in
+      try write(&session, "mail.pst", size: 200_000) { session, file in
+        try put(&session, file, 4096, 512)
+        try put(&session, file, 150_000, 4096)
+      }
+      session.out.cover("write.patched", "create.open")
+    },
+    share("write.append", 20) { session in
+      try write(&session, "access.log", size: 50_000) { session, file in
+        try put(&session, file, 50_000, 300)
+        try put(&session, file, 50_300, 200)
+      }
+      session.out.cover("write.append", "create.open")
+    },
+    share("write.truncated", 10) { session in
+      try write(&session, "notes.txt") { session, file in
+        try put(&session, file, 0, 9000)
+        try session.run(Session.resize(file, 6000))
+        session.out.cover("info.end-of-file")
+      }
+      session.out.cover("write.truncated", "create.new")
+    },
+    share("write.full", 5) { session in
+      try write(&session, "movie.mp4") { session, file in
+        try put(&session, file, 0, 30_000)
+        try put(&session, file, 30_000, 20_000)
+        try session.run(session.write(file, at: 50_000, Content(fill: 0x77, count: 50_000), status: .diskFull))
+      }
+      session.out.cover("create.new")
+    },
     share("read.parts", 10) { session in
       let (one, two) = (session.file(), session.file())
       var open = Session.Open()
@@ -367,6 +467,18 @@ struct SMBModel: ProtocolModel {
       try session.run(session.create("srvsvc", file: pipe))
       try session.run(Session.control(0x0011_c017, on: pipe, bind(serverService, 3), bound("srvsvc")))
       session.out.cover("ioctl.pipe-transceive", "rpc.bind", "create.open")
+      try session.run(session.close(pipe))
+    },
+    share("pipe.messages", 30, share: "IPC$") { session in
+      // The calls can also be written to the pipe and read from it, always at its start.
+      let pipe = session.file()
+      try session.run(session.create("srvsvc", file: pipe))
+      for _ in 0..<2 {
+        try session.run(session.write(pipe, at: 0, Content(bind(serverService, 3))))
+        let answer = bound("srvsvc")
+        try session.run(session.read(pipe, at: 0, answer.count, data: Content(answer)))
+      }
+      session.out.cover("pipe.messages", "rpc.bind", "create.open")
       try session.run(session.close(pipe))
     },
     share("dfs", 60, share: "IPC$") { session in

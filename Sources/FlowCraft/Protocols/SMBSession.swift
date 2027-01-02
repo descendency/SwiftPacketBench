@@ -94,6 +94,8 @@ struct SMBSession {
     var file: [UInt8]?
     var place = 0
     var data: Content?
+    /// The size that an opened file has, or the new one.
+    var size: Int?
     /// Units of 64 KiB that the call may move.
     var charge: UInt16 = 1
     init(
@@ -129,12 +131,9 @@ struct SMBSession {
   private var signs = false
   private var files: UInt64 = 0
 
-  /// What a monitor knows of an open file. A file that was not moved from its start to its end in
-  /// order has no hash.
+  /// What was moved of an open file. A pipe has no contents.
   private struct Moved {
-    var name: String
-    var read: FileDigest? = FileDigest()
-    var written: FileDigest? = FileDigest()
+    var read, written: MovedFile
   }
   private var moved: [[UInt8]: Moved] = [:]
   private var opened: [UInt8] = []
@@ -144,22 +143,18 @@ struct SMBSession {
     let worked = !call.status.isError
     switch call.command {
     case .create where worked:
-      moved[file] = Moved(name: call.detail ?? "")
       opened = file
-    case .read where worked:
-      guard let data = call.data, moved[file]?.read?.count == call.place else { return [:] }
-      moved[file]?.read?.add(data)
-    case .write:
-      guard worked, let data = call.data, moved[file]?.written?.count == call.place else {
-        moved[file]?.written = nil
-        return [:]
-      }
-      moved[file]?.written?.add(data)
+      guard shares[tree]?.hasSuffix("IPC$") != true else { return [:] }
+      let empty = MovedFile(name: call.detail ?? "", size: call.size ?? 0)
+      moved[file] = Moved(read: empty, written: empty)
+    case .read where worked: moved[file]?.read.add(call.data!, at: call.place)
+    case .write where worked: moved[file]?.written.add(call.data!, at: call.place)
+    case .setInfo where worked: if let size = call.size { moved[file]?.written.resize(size) }
     case .close:
       guard let file = moved.removeValue(forKey: file) else { return [:] }
       var fields = [String: String]()
-      fields["received_file"] = file.read?.text(name: file.name)
-      fields["sent_file"] = file.written?.text(name: file.name)
+      fields["received_file"] = file.read.text
+      fields["sent_file"] = file.written.text
       return fields
     default: break
     }
@@ -620,7 +615,7 @@ struct SMBSession {
     var call = Call(
       .create, Content(body), Content(reply), detail: name.isEmpty ? nil : name, status: open.status,
       fields: name.isEmpty ? [:] : ["filename": name])
-    call.file = file
+    (call.file, call.size) = (file, open.size)
     return call
   }
 
@@ -704,6 +699,12 @@ struct SMBSession {
   static func change(_ type: UInt8, _ level: UInt8, _ file: [UInt8], extra: UInt32 = 0, _ value: [UInt8], status: Status = .success) -> Call {
     let request = le(UInt16(33)) + [type, level] + le(UInt32(value.count)) + le(UInt16(96)) + [0, 0] + le(extra) + file + value
     return Call(.setInfo, Content(request), Content(le(UInt16(2))), status: status)
+  }
+
+  static func resize(_ file: [UInt8], _ size: Int) -> Call {
+    var call = change(1, 20, file, le(UInt64(size)))
+    (call.file, call.size) = (file, size)
+    return call
   }
 
   /// A request that waits until something happens. An interim reply comes first.
