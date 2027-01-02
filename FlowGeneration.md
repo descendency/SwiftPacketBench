@@ -519,9 +519,9 @@ Phases 58 to 77 bring SwiftBeat to sections 1, 2 and 3 of its `Docs/ZeekCoverage
 | --- | --- | --- | --- |
 | 58 | TCP connections that stay open for 5 silent minutes, as in Zeek, not 60 seconds. An option for logs as Zeek writes them: `--layout zeek`, TSV headers that `zeek-cut` reads, and `conn.log` with all its columns except `tunnel_parents` | C-20, FMT-01, C-01 | Done |
 | 59 | Zeek's columns for the web: HTTP, DNS, TLS, certificates, SSH and QUIC | C-02, C-03, C-04, C-05, C-06, C-07 | Done, except for the columns below |
-| 60 | Zeek's columns for files, notices and anomalies. Needs SHA-1 and files saved to disk, and the suppression of repeated notices | C-08, C-09, C-10 | Partly done: the columns, SHA-1 and the suppression. Open: files saved to disk, and the anomalies that only Zeek has |
-| 61 | Zeek's columns for the other protocols: mail, FTP, DHCP, SIP, Kerberos, LDAP, databases, NTP, Modbus, syslog and WebSocket | C-11, C-12, C-13, C-14, C-15, C-16, C-17, C-18, C-19 | Open |
-| 62 | Logs that Zeek splits: SMB files, shares and commands, LDAP searches, NTP control and private messages | LOG-04, LOG-05, LOG-15 | Open |
+| 60 | Zeek's columns for files, notices and anomalies. Needs SHA-1 and files saved to disk, and the suppression of repeated notices | C-08, C-09, C-10 | Done, except for the anomalies that only Zeek has |
+| 61 | Zeek's columns for the other protocols: mail, FTP, DHCP, SIP, Kerberos, LDAP, databases, NTP, Modbus, syslog and WebSocket | C-11, C-12, C-13, C-14, C-15, C-16, C-17, C-18, C-19 | Done, except for the points below |
+| 62 | Logs that Zeek splits: SMB files, shares and commands, LDAP searches, NTP control and private messages | LOG-04, LOG-05, LOG-15 | Done |
 | 63 | RADIUS, NTLM and SNMP, with their logs | P-02, P-03, P-05, LOG-01 | Open |
 | 64 | SOCKS 4 and 5 with its log, and the connection inside SOCKS and HTTP `CONNECT` | P-04, LOG-01 | Open |
 | 65 | RDP with its log, and RDP over UDP by name | P-01, LOG-01 | Open |
@@ -546,12 +546,14 @@ Each new protocol gets a decoder in SwiftPacket, an analyzer in SwiftFlow, its l
 | --- | --- | --- | --- |
 | Application protocols | 21 of 33 | 27 | 33 |
 | Link and tunnel decoding | 28 of 32 | 30 | 32 |
-| Logs | 23 of 74 | 36 | 67 |
+| Logs | 29 of 74 | 36 | 67 |
 
 The older analyzers of X-02 are not among the 33 protocols.
 
 - Open from phase 59: `history` of QUIC, `curve` and `ssl_history` of DTLS, certificates of clients, `auth_success` and `auth_attempts` of SSH, and bodies of HTTP that are compressed or have several parts.
-- Open from phase 60: saving files to disk (F-06), their `duration`, files of cut-off and partial HTTP bodies, certificates as files, and the anomalies that SwiftFlow does not find.
+- Open from phase 60: the anomalies that SwiftFlow does not find, and one file for several partial answers of HTTP.
+- Open from phase 61: certificates and tickets inside other protocols for Kerberos, LDAP over UDP, notices of PostgreSQL, the values in arrays of Redis, syslog without a priority, and messages of SIP, DHCP and PostgreSQL that were sent again after the answer.
+- Zeek's 852 test captures, compared with its expected logs: 42,149 of 42,174 lines in 17 of the logs of phases 61 and 62 have a counterpart. DHCP and PostgreSQL were compared by eye. 10 of the other 25 are syslog, 8 of them from a test that decodes another protocol as syslog.
 - Found in Zeek's captures and not in the document: frames of Cisco FabricPath (EtherType 0x8903), for phase 77.
 - Done before phase 57: L-02 to L-07, L-10, L-11 and P-13.
 - Not planned: LOG-21 and LOG-22. These 7 logs report Zeek's messages between processes, its cluster, and its control of firewalls and switches. SwiftBeat has none of these, and they belong to section 4.
