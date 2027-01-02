@@ -487,7 +487,7 @@ struct DecoderBenchmark {
         }
         return (found, false)
       },
-    ].merging(remote) { $1 }
+    ].merging(remote) { $1 }.merging(peers) { $1 }
   }()
 }
 

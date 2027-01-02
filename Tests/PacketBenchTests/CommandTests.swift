@@ -247,15 +247,15 @@ func archiveReplay(mode: String) async throws {
   let profile = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().appendingPathComponent("Examples/flows-coverage.json")
   _ = try FlowCommand([
-    "--profile", profile.path, "--count", "6000", "--truth", truth.path, capture.path,
+    "--profile", profile.path, "--count", "7600", "--truth", truth.path, capture.path,
   ]).run()
 
   let records = try DecodeCoverage.records(truth)
   let report = try DecodeCoverage.report(CaptureFileReader(contentsOf: capture), records)
-  #expect(report.rows.count == 37)
+  #expect(report.rows.count == 47)
   for row in report.rows { #expect(row.differences.isEmpty, "\(row.name)") }
   // SwiftPacket decodes all that the generator writes. Some protocols say little.
-  let small: Set = ["rlogin", "rsh"]
+  let small: Set = ["rlogin", "rsh", "finger", "ident", "bittorrent-dht", "netbios-ssn"]
   for row in report.rows {
     #expect(row.typed == row.behaviours && row.measured == row.behaviours, "\(row.name)")
     #expect(row.behaviours > (small.contains(row.name) ? 0 : 10), "\(row.name)")

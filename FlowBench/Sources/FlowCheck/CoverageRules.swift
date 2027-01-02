@@ -117,7 +117,7 @@ enum CoverageRules {
     "websocket": .record { $1.type == "websocket" },
   ]
 
-  private static let table: [String: Rules] = remote.merging([
+  private static let table: [String: Rules] = remote.merging(peers) { $1 }.merging([
     "http": [
       "method": request(), "status": response(), "connection": .left(.sequence), "chunk": .left(.encoding),
       "body": .left(.encoding), "status.100": detail("interim"), "status.103": detail("interim"),

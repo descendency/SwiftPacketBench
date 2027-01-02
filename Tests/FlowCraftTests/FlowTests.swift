@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 3394)
-  #expect(hash == 7_755_257_740_777_013_289)
+  #expect(result.packets.count == 3352)
+  #expect(hash == 15_789_989_059_871_639_416)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -125,7 +125,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 6000, seed: 2)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 7600, seed: 2)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -207,6 +207,14 @@ private func script(
     ])
   #expect(missing["nfs"] == ["operation.LAYOUTGET", "session.callback", "operation.GETXATTR"])
   for name in ["rlogin", "rsh", "portmapper", "portmapper-tcp", "mount", "nfs-udp"] { #expect(missing[name] == []) }
+  #expect(missing["netbios-ns"] == ["query.broadcast"])
+  #expect(missing["netbios-dgm"] == ["datagram.error", "datagram.fragments"])
+  #expect(missing["bittorrent"] == ["message.hash-request", "session.encrypted", "session.utp"])
+  #expect(missing["bittorrent-dht"] == ["reply.nodes6", "query.get", "query.put", "query.sample_infohashes"])
+  #expect(missing["bittorrent-tracker"] == ["reply.gzip", "session.udp"])
+  #expect(missing["gnutella"] == ["session.udp", "session.tls"])
+  #expect(missing["ncp"] == ["session.signed"])
+  for name in ["netbios-ssn", "ident", "finger"] { #expect(missing[name] == []) }
   #expect(
     missing["ldap"] == [
       "operation.transaction", "filter.absolute-true", "session.implicit-tls", "extended.cancel",

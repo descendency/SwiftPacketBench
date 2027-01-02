@@ -179,7 +179,9 @@ public enum ProtocolCatalog {
       NTPModel(), SyslogModel(), SyslogModel(transport: .tcp), SIPModel(), SIPModel(transport: .tcp), DHCPModel(),
       BGPModel(), ModbusModel(), CoAPModel(), OpaqueModel(), OpaqueModel(transport: .udp),
       TelnetModel(), RloginModel(), RSHModel(),
-      PortMapperModel(), PortMapperModel(transport: .tcp), MountModel(), NFSModel(), NFSModel(transport: .udp)]
+      PortMapperModel(), PortMapperModel(transport: .tcp), MountModel(), NFSModel(), NFSModel(transport: .udp),
+      NetBIOSNameModel(), NetBIOSDatagramModel(), NetBIOSSessionModel(), IdentModel(), FingerModel(),
+      BitTorrentModel(), BitTorrentDHTModel(), BitTorrentTrackerModel(), GnutellaModel(), NCPModel()]
 
   private static let byName = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0) })
 
