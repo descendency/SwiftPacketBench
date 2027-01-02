@@ -163,6 +163,8 @@ struct TCPSimulation {
   private static let reaction: UInt64 = 20
   private static let delayedAcknowledgment: UInt64 = 40_000
   private static let shortestTimeout: UInt64 = 200_000
+  /// RFC 6298, section 2.5, and the limit of Linux.
+  private static let longestTimeout: UInt64 = 120_000_000
   private static let retries = 6
   /// The path never takes more copies of one segment than this, so connections complete.
   private static let mostLosses = 3
@@ -595,7 +597,7 @@ struct TCPSimulation {
       if outstanding + size > ends[side].peerWindow {
         // Without anything on the way, only the reader can continue the connection.
         if outstanding == 0, ends[side].deadlines[Clock.persist.rawValue] == nil {
-          set(side, .persist, now + ends[side].timeout << min(ends[side].probes, 6))
+          set(side, .persist, now + min(ends[side].timeout << min(ends[side].probes, 6), Self.longestTimeout))
         }
         break
       }
@@ -632,7 +634,7 @@ struct TCPSimulation {
       ends[side].deadlines[Clock.resend.rawValue] = nil
       return
     }
-    let timeout = ends[side].timeout << min(ends[side].backoff, 8)
+    let timeout = min(ends[side].timeout << min(ends[side].backoff, 8), Self.longestTimeout)
     ends[side].probing = false
     if selective, ends[side].mode == .open, !ends[side].probed, ends[side].smoothed > 0,
       ends[side].backoff == 0, ends[side].sent.allSatisfy({ !$0.packet.flags.contains(.syn) })
@@ -707,7 +709,7 @@ struct TCPSimulation {
       packet.events = ["window.probe-empty"]
     }
     transmit(decorated(packet, side))
-    set(side, .persist, now + ends[side].timeout << min(ends[side].probes, 6))
+    set(side, .persist, now + min(ends[side].timeout << min(ends[side].probes, 6), Self.longestTimeout))
   }
 
   private mutating func keepAlive(_ side: Int) {

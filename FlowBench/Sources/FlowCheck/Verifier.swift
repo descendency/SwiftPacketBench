@@ -148,13 +148,28 @@ final class Verifier: @unchecked Sendable {
   }
 
   private func compare(_ expected: ExpectedFlow, _ found: Observed) {
-    // SwiftFlow finishes a flow at its close. Packets after that belong to no record.
+    // SwiftFlow finishes a flow at a RST, or once both FINs are acknowledged. Packets after that
+    // belong to no record.
+    let isClosed = expected.transport == .tcp && [.closed, .closedByServer].contains(expected.ending)
+    let trailing = expected.clientAfterClose.packets + expected.serverAfterClose.packets
     func matches(
       _ totals: ExpectedFlow.Totals, _ late: ExpectedFlow.Totals, _ packets: Int, _ datagrams: Int?,
       _ payload: Int
     ) -> Bool {
       // Later fragments were joined to the first. Each had an IPv4 header, and every packet has
       // an Ethernet header, which is not a part of the datagram.
+      var late = late
+      if isClosed {
+        let left = totals.packets - (totals.laterFragments ?? 0) - packets
+        if trailing == 1 || left == 0 {
+          (late.packets, late.frameBytes, late.payloadBytes, late.laterFragments) = (0, 0, 0, nil)
+        } else if 0 < left, left < late.packets {
+          // Which of the last packets are missing does not show, so their size is only known roughly.
+          let bytes = totals.frameBytes - 14 * (totals.packets - left) - 20 * (totals.laterFragments ?? 0)
+          return (40 * left...late.frameBytes).contains(bytes - (datagrams ?? 0))
+            && (0...late.payloadBytes).contains(totals.payloadBytes - payload)
+        }
+      }
       let joined = (totals.laterFragments ?? 0) - (late.laterFragments ?? 0)
       let sent = totals.packets - late.packets
       return sent - joined == packets
