@@ -322,6 +322,17 @@ final class Verifier: @unchecked Sendable {
       "message": .syslogMessage,
     ],
     "coap": ["host": .coapHost, "content_format": .coapContentFormat],
+    "mqtt": ["client_id": .mqttClientID, "user": .mqttUser, "version": .mqttVersion, "topic": .mqttTopic],
+    "rfb": [
+      "client_version": .rfbClientVersion, "server_version": .rfbServerVersion, "security": .rfbSecurity,
+      "desktop": .rfbDesktop,
+    ],
+    "irc": [
+      "command": .ircCommand, "nick": .ircNick, "user": .ircUser, "target": .ircTarget, "arg": .ircFilename,
+      "data_channel": .ircDataEndpoint,
+    ],
+    "irc-dcc-data": ["arg": .ircFilename],
+    "xmpp": ["from": .xmppFrom, "to": .xmppTo],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
     "tacacs": [
@@ -331,7 +342,7 @@ final class Verifier: @unchecked Sendable {
   ]
 
   /// The types whose truth records name every file.
-  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data"]
+  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data", "irc-dcc-data"]
   private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
     found.files.first { $0.fromClient == fromClient }.map { file in
       let seen = file.missingBytes.map { "\(file.totalBytes - $0)/" } ?? ""

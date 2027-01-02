@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 27330)
-  #expect(hash == 2_891_788_510_934_746_912)
+  #expect(result.packets.count == 16460)
+  #expect(hash == 8_892_234_638_940_051_710)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -187,6 +187,11 @@ private func script(
       "family.ipv4-sr-policy", "session.tcp-md5", "session.tcp-ao",
     ])
   #expect(missing["modbus"] == ["session.tls"])
+  #expect(missing["mqtt"] == ["session.tls", "session.websocket"])
+  #expect(missing["rfb"] == ["encoding.zrle", "security.tls"])
+  #expect(missing["irc"] == ["session.implicit-tls"])
+  #expect(missing["xmpp"] == ["session.compression", "session.implicit-tls"])
+  #expect(missing["xmpp-server"] == ["session.implicit-tls"])
   #expect(
     missing["coap"].map { Set($0) } == [
       "option.Q-Block1", "option.Q-Block2", "session.multicast", "session.dtls", "option.OSCORE",

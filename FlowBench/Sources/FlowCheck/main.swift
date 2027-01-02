@@ -134,6 +134,8 @@ func run(_ arguments: [String]) async throws -> any Encodable {
   registry.register(SIPConnectionAnalyzer.self)
   registry.register(SyslogConnectionAnalyzer.self)
   registry.register(ModbusConnectionAnalyzer.self)
+  registry.register(MQTTConnectionAnalyzer.self)
+  registry.register(RFBConnectionAnalyzer.self)
   registry.register(BGPConnectionAnalyzer.self)
   let engine = FlowEngine(
     analyzers: registry, configuration: .init(quic: .init(keyLog: secrets.tls), packetEvents: false))

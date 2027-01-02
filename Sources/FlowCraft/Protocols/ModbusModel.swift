@@ -246,7 +246,7 @@ struct ModbusModel: ProtocolModel {
         for item in list { out.client(Content(item.frame(item.request)), pause: 30) }
       }
       // A gateway answers in the order in which its devices do.
-      let order = out.number(0..<2) == 0 ? list : list.reversed()
+      let order = out.number(0..<4) == 0 ? list : list.reversed()
       if order[0].id != first { out.cover("session.out-of-order") }
       for item in order { out.server(Content(item.frame(item.response!)), pause: 400) }
       for item in list { item.note(&out) }

@@ -14,6 +14,7 @@ FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and 
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowMessaging.py reads MQTT, RFB, IRC with its files, and XMPP.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -44,6 +45,7 @@ import FlowDatabase
 import FlowDevices
 import FlowDirectory
 import FlowLines
+import FlowMessaging
 import FlowQUIC
 import FlowSecrets
 import FlowTCP
@@ -611,6 +613,7 @@ def verify(capture, truth_path):
                 f"Flow {truth['id']} ({truth['name']}): {type(error).__name__}: {error}") from error
     try:
         FlowLines.check_transfers(flows)
+        FlowMessaging.check_offers(flows)
     except FlowSecrets.Bad as error:
         raise Mismatch(str(error)) from error
     lines = [f"{len(flows)} flows and {count} packets match: "
@@ -665,6 +668,9 @@ def check_flow(flow, proven):
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]
         seen, found = FlowDevices.check_device(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowMessaging.READERS and (client or server):
+        kind = truth["protocol"]
+        seen, found = FlowMessaging.check_messaging(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))

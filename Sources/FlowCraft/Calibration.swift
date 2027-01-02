@@ -212,6 +212,7 @@ public struct Calibration {
     "krb": ("kerberos", "kerberos-udp"), "krb_udp": (nil, "kerberos-udp"), "ldap_tcp": ("ldap", nil),
     "ldap": ("ldap", nil), "mysql": ("mysql", nil), "postgresql": ("postgres", nil), "redis": ("redis", nil),
     "ntp": (nil, "ntp"), "syslog": ("syslog-tcp", "syslog"), "sip": ("sip-tcp", "sip"), "modbus": ("modbus", nil),
+    "mqtt": ("mqtt", nil), "rfb": ("rfb", nil), "irc": ("irc", nil), "xmpp": ("xmpp", nil),
   ]
   private static let ports: [UInt16: (tcp: String?, udp: String?)] = [
     21: ("ftp", nil), 22: ("ssh", nil), 25: ("smtp", nil), 53: ("dns-tcp", "dns"), 80: ("http", nil),
@@ -219,6 +220,7 @@ public struct Calibration {
     179: ("bgp", nil), 389: ("ldap", nil), 443: ("tls", "quic"), 445: ("smb", nil), 514: ("syslog-tcp", "syslog"),
     3306: ("mysql", nil), 5060: ("sip-tcp", "sip"), 5432: ("postgres", nil), 5683: (nil, "coap"),
     6379: ("redis", nil), 8080: ("http", nil), 8443: ("tls", nil),
+    1883: ("mqtt", nil), 5222: ("xmpp", nil), 5269: ("xmpp-server", nil), 5900: ("rfb", nil), 6667: ("irc", nil),
   ]
 
   static func model(_ flow: FlowSample) -> String {

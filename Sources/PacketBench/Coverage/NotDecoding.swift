@@ -9,6 +9,7 @@ enum NotDecoding {
 
   private static let sameParser = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
+    "xmpp-server": "xmpp",
   ]
 
   private static let table: [String: Set<String>] = [
@@ -19,18 +20,22 @@ enum NotDecoding {
     "ftp": ["session"],
     "http2": ["connection.dropped"],
     "imap": ["session"],
+    "irc": ["session"],
     "kerberos": ["stream", "datagram"],
     "ldap": ["session"],
     "modbus": ["session"],
+    "mqtt": ["session"],
     "ntp": ["poll"],
     "pop3": ["mailbox", "message", "quit", "session"],
     "quic": ["handshake.unanswered", "loss", "close.idle"],
     "redis": ["session"],
+    "rfb": ["encoding", "message", "session"],
     "sip": ["call", "transaction"],
     "smb": ["session"],
     "smtp": ["session"],
     "syslog": ["message.fragmented"],
     "tacacs": ["connection"],
     "tls": ["close", "handshake.false-start", "handshake.unanswered"],
+    "xmpp": ["session", "xml"],
   ]
 }
