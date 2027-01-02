@@ -421,6 +421,38 @@
       "variety": "sweep"
     },
     {
+      "name": "ocsp",
+      "protocol": "ocsp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 8],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "pe",
+      "protocol": "pe",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [1, 8],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
       "name": "bgp",
       "protocol": "bgp",
       "servers": 4,

@@ -258,9 +258,11 @@ struct IncidentKind: Sendable {
       name: "download.program", techniques: ["T1105"], summary: "A Windows program over HTTP", bytes: 300_000,
       targetIsOutside: true
     ) { stage, index in
-      let program = program(stage.bytes)
+      let size = stage.bytes
       try stage.add(index, "http") {
-        HTTPModel.visit("GET", "/files/update.exe", type: "application/octet-stream", answer: program, &$0)
+        HTTPModel.visit(
+          "GET", "/files/update.exe", type: "application/octet-stream", answer: program.content(size, &$0.rng), &$0)
+        if let truth = program.truth { $0.amend("executable", truth) }
       }
     },
     Self(
@@ -289,15 +291,8 @@ struct IncidentKind: Sendable {
     },
   ]
 
-  /// The outer form of a program (PE), without any code.
-  private static func program(_ size: Int) -> Content {
-    var content = Content("MZ")
-    content.append(fill: 0, count: 58)
-    content.append([64, 0, 0, 0])
-    content.append("PE\0\0")
-    content.append(fill: 0, count: max(0, size - content.count))
-    return content
-  }
+  /// A program without working code.
+  private static let program = WindowsProgram()
 
   // MARK: Theft of data
 
@@ -447,8 +442,8 @@ struct IncidentKind: Sendable {
       targets: 5,
       bytes: 60_000
     ) { stage, index in
-      let program = program(min(60_000, max(68, stage.bytes / stage.count)))
-      try stage.add(index, "smb") { try SMBModel.deploy(program, &$0) }
+      let size = min(60_000, max(68, stage.bytes / stage.count))
+      try stage.add(index, "smb") { try SMBModel.deploy(program.content(size, &$0.rng), program.truth, &$0) }
     },
   ]
 

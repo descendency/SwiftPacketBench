@@ -5,7 +5,8 @@ Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
 Runs `swiftbeat logs` on example captures, with and without the keys of their encrypted connections,
 and checks conn.log, http.log, dns.log, ssl.log, x509.log, ssh.log, quic.log and the logs with a line
-for each command field by field. files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
+for each command field by field. ocsp.log and pe.log are compared in the same way.
+files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
 entry. The EVE file must have the same records as these logs.
 Differences are grouped by kind, and give exit status 1.
 """
@@ -32,7 +33,13 @@ COMMANDS = {
     for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
 FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP")
-LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", *COMMANDS.values())
+LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", "ocsp", *COMMANDS.values())
+OCSP_COLUMNS = ("method", "status", "hash_algorithm", "issuer_name_hash", "issuer_key_hash", "serial", "cert_status",
+                "revoke_time", "revoke_reason", "this_update", "next_update", "produced_at", "responder")
+PROGRAM_TRAITS = {"exe": "is_exe", "dll": "is_dll", "64bit": "is_64bit", "aslr": "uses_aslr", "dep": "uses_dep",
+                  "integrity": "uses_code_integrity", "seh": "uses_seh"}
+PROGRAM_TABLES = {"exports": "has_export_table", "imports": "has_import_table", "certificates": "has_cert_table",
+                  "debug": "has_debug_data", "dotnet": "is_dotnet"}
 TACACS_SECRET = "bench-secret"
 
 
@@ -183,6 +190,25 @@ def check_rows(log, flow, expected, found, differences):
         differences.add(f"{log}.log extra record", flow, None, row)
 
 
+def ocsp_row(text):
+    """A row of ocsp.log from the truth."""
+    row = dict(zip(OCSP_COLUMNS, text.split(" ", len(OCSP_COLUMNS) - 1)))
+    return {name: None if value == "-" else int(value) if name.endswith(("_time", "_update", "_at")) else value
+            for name, value in row.items()}
+
+
+def program_row(text):
+    """A row of pe.log from the truth."""
+    machine, compiled, system, subsystem, traits, tables, sections = text.split(" ", 6)
+    is_whole = system != "-"
+    row = {"machine": machine, "compile_ts": int(compiled), "os": system if is_whole else None,
+           "subsystem": subsystem if is_whole else None, "section_names": [] if sections == "-" else sections.split(",")}
+    for names, values in ((PROGRAM_TRAITS, traits), (PROGRAM_TABLES, tables)):
+        row |= {column: name in values.split(",") if is_whole or name in ("exe", "dll") else None
+                for name, column in names.items()}
+    return row
+
+
 def expected_rows(flow, records):
     """The rows of every log that a flow must give, by log."""
     rows = collections.defaultdict(list)
@@ -198,6 +224,8 @@ def expected_rows(flow, records):
                 if name in ("sent_file", "received_file"):
                     row["is_orig"] = name == "sent_file"
                 rows["files"].append(row)
+        rows["ocsp"] += [ocsp_row(text) for text in filter(None, values.pop("ocsp", "").split("; "))]
+        rows["pe"] += [program_row(text) for text in filter(None, values.pop("executable", "").split("; "))]
         values.pop("orig_bytes", None)
         values.pop("resp_bytes", None)
         request, response = item.get("request") or "", item.get("response") or ""
@@ -294,7 +322,7 @@ def check_eve(events, logs, differences):
 def compare(truth, folder, has_keys):
     flows = read(truth)
     differences = Differences()
-    logs = {name: read(folder / f"{name}.log") for name in ("conn", *LOGS, "files", "weird")}
+    logs = {name: read(folder / f"{name}.log") for name in ("conn", *LOGS, "files", "pe", "weird")}
     check_eve(read(folder / "eve.json"), logs, differences)
     connections = collections.defaultdict(list)
     for row in sorted(logs["conn"], key=lambda row: row["ts"]):
@@ -307,6 +335,9 @@ def compare(truth, folder, has_keys):
     for row in logs["files"]:
         if row["source"] in FILE_SOURCES:
             files[row["conn_uid"]].append(row)
+    programs = collections.defaultdict(list)
+    for row in logs["pe"]:
+        programs[row["conn_uid"]].append(row)
     weird = collections.defaultdict(list)
     for row in logs["weird"]:
         weird[row.get("uid")].append(row)
@@ -352,6 +383,7 @@ def compare(truth, folder, has_keys):
         for log in LOGS:
             check_rows(log, flow, wanted[log], mine[log], differences)
         check_rows("files", flow, wanted["files"], files.pop(uid, []), differences)
+        check_rows("pe", flow, wanted["pe"], programs.pop(uid, []), differences)
     unmatched = {"name": "none", "id": "-"}
     for row in (row for rows in connections.values() for row in rows):
         differences.add("conn.log extra record", unmatched, None, row)

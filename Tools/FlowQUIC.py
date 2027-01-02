@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 
+import FlowContents
 from FlowSecrets import Bad, Reader, expand, mac, need
 from FlowWeb import check_fields, socket_record, web_facts
 
@@ -707,13 +708,18 @@ class QUIC:
                 need(reader.vector(1) == b"", "a context")
                 chain = Reader(reader.vector(3))
                 leaf = x509.load_der_x509_certificate(chain.vector(3))
-                chain.vector(2)
+                extra = extensions(Reader(struct.pack("!H", len(part := chain.vector(2))) + part))
                 if side:
                     self.hidden = {"certificate": hashlib.sha256(leaf.public_bytes(Encoding.DER)).hexdigest(),
                                    "subject": leaf.subject.rfc4514_string(), "issuer": leaf.issuer.rfc4514_string()}
                     names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
                     need(self.fields["server_name"] in names.get_values_for_type(x509.DNSName), "another name")
-                    x509.load_der_x509_certificate(chain.vector(3))
+                    parent = x509.load_der_x509_certificate(chain.vector(3))
+                    if 5 in extra:
+                        status = Reader(extra[5])
+                        need(status.number(1) == 1, "an unknown status type")
+                        self.hidden["ocsp"] = FlowContents.stapled(status.vector(3), [leaf, parent])
+                        self.seen.add("certificate.ocsp-stapling")
                     self.seen.add("handshake.full")
                 else:
                     need(self.asked, "a certificate that nobody wants")

@@ -11,6 +11,7 @@ PyMySQL and aiocoap.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
+FlowContents.py reads Windows programs and OCSP messages.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
@@ -47,6 +48,7 @@ import FlowLines
 import FlowQUIC
 import FlowSecrets
 import FlowTCP
+import FlowContents
 import FlowWeb
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
@@ -347,6 +349,8 @@ def check_http(flow, client, server, marks):
             "outcome": "error" if final.status_code >= 400 else "ok",
             "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
                        if name in headers}})
+        transactions[-1]["fields"] |= FlowContents.exchange(
+            seen, number, method, target, headers, body, final.status_code, answer, payload)
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
             transactions.append(FlowWeb.socket_record(target))
@@ -668,6 +672,9 @@ def check_flow(flow, proven):
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("ocsp", "pe") and client:
+        kind = truth["protocol"]
+        seen, found = check_http(flow, client, server, marks)
     elif "http" in kinds:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)

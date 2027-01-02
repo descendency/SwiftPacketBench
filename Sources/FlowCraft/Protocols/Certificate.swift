@@ -19,7 +19,7 @@ struct Certificate {
   private static func integer(_ bytes: [UInt8]) -> [UInt8] { DER.integer(bytes) }
   private static func bits(_ bytes: [UInt8]) -> [UInt8] { tlv(3, [0] + bytes) }
   private static func object(_ bytes: [UInt8]) -> [UInt8] { tlv(6, bytes) }
-  private static func common(_ name: String) -> [UInt8] {
+  static func common(_ name: String) -> [UInt8] {
     sequence(tlv(0x31, sequence(object([0x55, 4, 3]), tlv(0x0c, Array(name.utf8)))))
   }
   private static func date(_ year: Int) -> [UInt8] {

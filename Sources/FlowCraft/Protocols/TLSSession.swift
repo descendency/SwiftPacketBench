@@ -588,13 +588,12 @@ struct TLSSession {
     return (options.version >= 0x0303 ? scheme : []) + vector16(signature)
   }
 
-  /// An OCSP answer with the outer layout of RFC 6960 and an opaque body.
-  private mutating func statusResponse() -> [UInt8] {
-    let body = [4, 0x81, 200] + out.rng.bytes(200)
-    let type: [UInt8] = [6, 9, 0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1]
-    func long(_ tag: UInt8, _ bytes: [UInt8]) -> [UInt8] { [tag, 0x81, UInt8(bytes.count)] + bytes }
-    let response = [10, 1, 0] + long(0xa0, long(0x30, type + body))
-    return [1] + vector24(long(0x30, response))
+  /// An OCSP answer about the first certificate.
+  private mutating func statusResponse(_ chain: [[UInt8]]) -> [UInt8] {
+    let issuer = options.selfSigned ? options.subject ?? host : "Bench Issuing CA 1"
+    let (bytes, truth) = Certificate.staple(chain, issuer: issuer, &out.rng)
+    if options.version < 0x0304 { fields["ocsp"] = truth } else { hidden["ocsp"] = truth }
+    return [1] + vector24(bytes)
   }
 
   private mutating func timestampList() -> [UInt8] {
@@ -740,7 +739,7 @@ struct TLSSession {
       let chain = certificates()
       var extras = [UInt8]()
       if options.stapled {
-        extras += Self.ext(5, statusResponse())
+        extras += Self.ext(5, statusResponse(chain))
         out.cover("certificate.ocsp-stapling")
       }
       if options.timestamps {
@@ -967,7 +966,7 @@ struct TLSSession {
       let chain = certificates()
       try message(true, 11, vector24(chain.flatMap { vector24($0) }))
       if options.stapled {
-        try message(true, 22, statusResponse())
+        try message(true, 22, statusResponse(chain))
         out.cover("certificate.ocsp-stapling")
       }
       if options.timestamps { out.cover("certificate.transparency") }

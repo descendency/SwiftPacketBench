@@ -19,6 +19,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM, AESGCM, ChaCha20Poly1305
 
+import FlowContents
+
 try:
     from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4, TripleDES
 except ImportError:
@@ -609,6 +611,7 @@ class TLS:
         if self.modern:
             reader.vector(1)
         chain = []
+        answer = None
         block = Reader(reader.vector(3))
         while block:
             chain.append(block.vector(3))
@@ -617,7 +620,8 @@ class TLS:
                     if kind == 5:
                         status = Reader(value)
                         need(status.number(1) == 1, "an unknown status type")
-                        self.staple(status.vector(3))
+                        need(len(chain) == 1 and side, "an answer in the wrong place")
+                        answer = status.vector(3)
                     elif kind == 18:
                         self.stamps(value)
         reader.end("a certificate list")
@@ -628,7 +632,9 @@ class TLS:
                 x509.load_der_x509_certificate(item)
             return
         parsed = [x509.load_der_x509_certificate(item) for item in chain]
-        leaf = parsed[0]
+        leaf, self.chain = parsed[0], parsed
+        if answer:
+            self.staple(answer)
         for child, parent in zip(parsed, parsed[1:]):
             need(child.issuer == parent.subject, "the chain is out of order")
             need(parent.extensions.get_extension_for_class(x509.BasicConstraints).value.ca, "an issuer is no CA")
@@ -661,7 +667,8 @@ class TLS:
             place["issuer"] = leaf.issuer.rfc4514_string()
 
     def staple(self, data):
-        need(data[0] == 0x30 and bytes.fromhex("2b0601050507300101") in data[:32], "not an OCSP answer")
+        place = self.hidden if self.modern else self.fields
+        place["ocsp"] = FlowContents.stapled(data, self.chain)
         self.seen.add("certificate.ocsp-stapling")
 
     def stamps(self, data):
@@ -1341,7 +1348,8 @@ class SSH:
                 elif self.moved.parts[0][0]:
                     self.seen.add("sftp.resumed")
             self.record("sftp", f"{'OPENDIR' if self.listed else 'OPEN'} {self.path}", "OK", True,
-                        received_file=file if self.reads else None, sent_file=None if self.reads else file)
+                        received_file=file if self.reads else None, sent_file=None if self.reads else file,
+                        executable=None if self.listed else FlowContents.program(self.moved.start())[0])
 
 
 class Moved:
@@ -1370,6 +1378,18 @@ class Moved:
 
     def end(self):
         return max((place + len(data) for place, data in self.parts), default=0)
+
+    def start(self):
+        """The bytes before the first gap."""
+        whole = bytearray(self.end())
+        for place, data in self.parts:
+            whole[place : place + len(data)] = data
+        size = 0
+        for place, data in sorted(self.parts):
+            if place > size:
+                break
+            size = max(size, place + len(data))
+        return bytes(whole[:size])
 
     def text(self):
         _, _, seen = self.marks()

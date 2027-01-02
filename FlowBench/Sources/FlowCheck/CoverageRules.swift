@@ -39,6 +39,7 @@ enum CoverageRules {
     "ssh": ["channel.data", "kex.strict", "version.greeting"],
     "smb": ["create.directory", "create.new", "create.open", "info.disposition"],
     "ldap": ["session.dropped", "filter.equality", "filter.substrings", "bind", "search.attributes"],
+    "pe": ["system.old"],
     "quic": ["application.h3", "close.idle", "h3.MAX_PUSH_ID", "setting.unknown", "stream.push"],
   ]
 
@@ -117,6 +118,7 @@ enum CoverageRules {
   ]
 
   private static let table: [String: Rules] = [
+    "ocsp": FileRecords.ocspRules, "pe": FileRecords.programRules,
     "http": [
       "method": request(), "status": response(), "connection": .left(.sequence), "chunk": .left(.encoding),
       "body": .left(.encoding), "status.100": detail("interim"), "status.103": detail("interim"),
