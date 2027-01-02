@@ -33,7 +33,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -77,7 +78,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -114,7 +116,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -152,7 +155,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -196,7 +200,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -234,7 +239,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -281,7 +287,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -319,7 +326,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -357,7 +365,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -394,7 +403,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ],
       "serverSequence": 4294960000,
@@ -433,7 +443,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -471,7 +482,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -508,7 +520,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -545,7 +558,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -576,7 +590,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -607,7 +622,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -638,7 +654,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -670,7 +687,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -703,7 +721,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -740,7 +759,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -778,7 +798,8 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     },
@@ -819,13 +840,15 @@
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         },
         {
           "kind": "http",
           "request": "GET /report",
           "response": "200 OK",
-          "outcome": "ok"
+          "outcome": "ok",
+          "fields": {"host": "files.example"}
         }
       ]
     }
