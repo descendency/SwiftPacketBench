@@ -508,3 +508,4 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 53 | Files of SMB and SFTP that are moved in part, out of order or more than once | Done |
 | 54 | Attachments in mail of any size | Done |
 | 55 | sFlow samples and counters | Done |
+| 56 | Faults that Zeek's own test captures show in SwiftBeat: unread link types, QUIC on other ports, `pass` rules, and rules for SSH, SMB and other protocols | Done |
