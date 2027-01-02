@@ -147,6 +147,8 @@ enum CoverageRule {
     case sequence
     /// The algorithm of a code, which only somebody with its key can tell.
     case key
+    /// What a monitor does not read, such as the pixels of a desktop.
+    case content
   }
 
   /// The value, or another word for it, is a word at one of these places.

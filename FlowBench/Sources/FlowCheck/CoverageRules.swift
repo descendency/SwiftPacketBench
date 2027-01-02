@@ -9,6 +9,7 @@ enum CoverageRules {
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
     "snmp-trap": "snmp",
     "dnp3-udp": "dnp3",
+    "xmpp-server": "xmpp",
   ]
 
   /// The most exact rule, one for the behaviour itself or for its group, and the name that it
@@ -475,6 +476,7 @@ enum CoverageRules {
         $0.texts(.request).contains { $0.hasPrefix("End-of-RIB") }
       },
     ],
+    "mqtt": messaging["mqtt"]!, "rfb": messaging["rfb"]!, "irc": messaging["irc"]!, "xmpp": messaging["xmpp"]!,
     "modbus": [
       "function": field(.modbusFunction),
       "function.user-defined": .test { $0.texts(.field(.modbusFunction)).contains { $0.hasPrefix("FUNCTION_") } },

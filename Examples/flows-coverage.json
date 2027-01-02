@@ -595,6 +595,86 @@
         }
       ],
       "variety": "sweep"
+    },
+    {
+      "name": "mqtt",
+      "protocol": "mqtt",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "rfb",
+      "protocol": "rfb",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "irc",
+      "protocol": "irc",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "xmpp",
+      "protocol": "xmpp",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
+    },
+    {
+      "name": "xmpp-server",
+      "protocol": "xmpp-server",
+      "servers": 4,
+      "weight": 1,
+      "shapes": [
+        {
+          "weight": 1,
+          "exchanges": [2, 3],
+          "up": [1, 6000],
+          "down": [20, 60000],
+          "thinkMicroseconds": [1000, 200000]
+        }
+      ],
+      "variety": "sweep"
     }
   ]
 }

@@ -192,6 +192,11 @@ private func script(
   #expect(missing["dnp3-udp"] == dataSets)
   #expect(missing["ocsp"] == ["request.service-locator", "answer.archive-cutoff"])
   #expect(missing["pe"] == [])
+  #expect(missing["mqtt"] == ["session.tls", "session.websocket"])
+  #expect(missing["rfb"] == ["encoding.zrle", "security.tls"])
+  #expect(missing["irc"] == ["session.implicit-tls"])
+  #expect(missing["xmpp"] == ["session.compression", "session.implicit-tls"])
+  #expect(missing["xmpp-server"] == ["session.implicit-tls"])
   #expect(
     missing["coap"].map { Set($0) } == [
       "option.Q-Block1", "option.Q-Block2", "session.multicast", "session.dtls", "option.OSCORE",

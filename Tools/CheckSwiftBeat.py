@@ -33,11 +33,11 @@ COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
     name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "dnp3", "bgp", "tacacs", "websocket", "sftp")} | {
-    name: name for name in ("radius", "snmp", "ntlm")} | {
+    name: name for name in ("radius", "snmp", "ntlm", "mqtt", "rfb", "irc", "xmpp")} | {"irc-dcc-data": "irc_dcc_data"} | {
     f"{first}-{second}": f"{first}_{second}"
     for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
-FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP")
+FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP", "IRC_DATA")
 LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", "ocsp", *COMMANDS.values())
 OCSP_COLUMNS = ("method", "status", "hash_algorithm", "issuer_name_hash", "issuer_key_hash", "serial", "cert_status",
                 "revoke_time", "revoke_reason", "this_update", "next_update", "produced_at", "responder")

@@ -11,6 +11,7 @@ enum NotDecoding {
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
     "radius-accounting": "radius", "snmp-trap": "snmp",
     "dnp3-udp": "dnp3",
+    "xmpp-server": "xmpp",
   ]
 
   private static let table: [String: Set<String>] = [
@@ -22,14 +23,17 @@ enum NotDecoding {
     "ftp": ["session"],
     "http2": ["connection.dropped"],
     "imap": ["session"],
+    "irc": ["session"],
     "kerberos": ["stream", "datagram"],
     "ldap": ["session"],
     "modbus": ["session", "registers"],
+    "mqtt": ["session"],
     "ntp": ["poll"],
     "pop3": ["mailbox", "message", "quit", "session"],
     "quic": ["handshake.unanswered", "loss", "close.idle"],
     "radius": ["exchange"],
     "redis": ["session"],
+    "rfb": ["encoding", "message", "session"],
     "sip": ["call", "transaction"],
     "smb": ["session"],
     "smtp": ["session"],
@@ -38,5 +42,6 @@ enum NotDecoding {
     "syslog": ["message.fragmented"],
     "tacacs": ["connection"],
     "tls": ["close", "handshake.false-start", "handshake.unanswered"],
+    "xmpp": ["session", "xml"],
   ]
 }

@@ -332,6 +332,17 @@ struct DecoderBenchmark {
         }
       }
     }
+    /// Elements up to the start of TLS, and then those inside it.
+    let xmpp = Decoder { _ in
+      { tally in
+        { bytes, _ in
+          guard case .token(let token, let size) = XMPPToken.read(bytes) else { return .incomplete }
+          tally.messages += 1
+          if case .open("proceed", _, _) = token { return .secures(size) }
+          return .took(size)
+        }
+      }
+    }
     return [
       "bgp": message { bytes, _ in
         guard let message = BGPMessage.parse(bytes) else { return nil }
@@ -390,6 +401,45 @@ struct DecoderBenchmark {
         }
       },
       "dnp3": dnp3(.stream), "dnp3-udp": dnp3(.datagrams),
+      "irc": Decoder { _ in
+        { tally in
+          { bytes, _ in
+            guard let end = bytes.firstIndex(of: 10) else { return .incomplete }
+            let message = IRCMessage.parse(String(decoding: bytes[..<end].dropLast(), as: UTF8.self))
+            keep(message?.directOffer)
+            tally.messages += 1
+            let size = bytes.distance(from: bytes.startIndex, to: end) + 1
+            return message?.number == 670 ? .secures(size) : .took(size)
+          }
+        }
+      },
+      "mqtt": Decoder { _ in
+        { tally in
+          var version: UInt8 = 4
+          return { bytes, _ in
+            guard let packet = MQTTPacket.parse(bytes) else { return .incomplete }
+            if let connect = packet.connect {
+              version = connect.version
+              keep(connect)
+            }
+            keep(packet.publish(version: version))
+            keep(packet.subscribe(version: version))
+            keep(packet.reason(version: version))
+            tally.messages += 1
+            return .took(packet.bytesConsumed)
+          }
+        }
+      },
+      // Only the start of a session has decoders. Pixels follow.
+      "rfb": message { bytes, _ in
+        if let version = RFBVersion.parse(bytes) {
+          keep(version)
+          return RFBVersion.size
+        }
+        keep(RFBServerInit.parse(bytes))
+        return bytes.count
+      },
+      "xmpp": xmpp, "xmpp-server": xmpp,
       "modbus": message { bytes, fromServer in
         guard let message = ModbusTCPMessage.parse(bytes) else { return nil }
         keep(message.body(isRequest: !fromServer))
