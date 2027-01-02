@@ -686,6 +686,9 @@ def check_flow(flow, proven):
         check(not truth["behaviours"], "behaviours without a transaction")
         return "transport only"
     found, opened = FlowSecrets.views(found)
+    if not truth.get("protocol") and not any("fields" in item for item in truth["transactions"]):
+        # The author of a script may leave out the fields.
+        found, opened = ([{name: item[name] for name in item if name != "fields"} for item in items] for items in (found, opened))
     for items, wanted in ((found, truth["transactions"]), (opened, truth.get("decrypted"))):
         if wanted is None:
             check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
