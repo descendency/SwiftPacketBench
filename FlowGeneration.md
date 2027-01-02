@@ -437,7 +437,7 @@ In `weird.log`, each gap must belong to a connection that lost bytes, and valid 
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.44. With that, all records of about 40,000 flows match for each of three seeds, with and without keys, and there are no known gaps. The column `details` is only compared in SwiftFlow.
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.45. With that, all records of about 40,000 flows match for seed 7, with and without keys. For seeds 1 and 11, one connection each differs: SwiftFlow ends a TCP connection that is silent for 60 seconds, where Zeek waits for 5 minutes. Phase 58 is to fix that. The column `details` is only compared in SwiftFlow.
 
 ## Limits
 
@@ -509,3 +509,47 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 54 | Attachments in mail of any size | Done |
 | 55 | sFlow samples and counters | Done |
 | 56 | Faults that Zeek's own test captures show in SwiftBeat: unread link types, QUIC on other ports, `pass` rules, and rules for SSH, SMB and other protocols | Done |
+| 57 | ERSPAN type I, every service of a connection in `conn.log`, and the rule keywords `bsize`, `startswith` and `endswith` | Done |
+
+### Zeek coverage
+
+Phases 58 to 77 bring SwiftBeat to sections 1, 2 and 3 of its `Docs/ZeekCoverageRequirements.md`, and to the older analyzers of X-02. The IDs are those of that document. An ID in several rows is split between them.
+
+| Phase | Content | Requirements | Status |
+| --- | --- | --- | --- |
+| 58 | TCP connections that stay open for 5 silent minutes, as in Zeek, not 60 seconds. An option for logs as Zeek writes them: `--layout zeek`, TSV headers that `zeek-cut` reads, and `conn.log` with all its columns except `tunnel_parents` | C-20, FMT-01, C-01 | Open |
+| 59 | Zeek's columns for the web: HTTP, DNS, TLS, certificates, SSH and QUIC | C-02, C-03, C-04, C-05, C-06, C-07 | Open |
+| 60 | Zeek's columns for files, notices and anomalies. Needs SHA-1 and files saved to disk, and the suppression of repeated notices | C-08, C-09, C-10 | Open |
+| 61 | Zeek's columns for the other protocols: mail, FTP, DHCP, SIP, Kerberos, LDAP, databases, NTP, Modbus, syslog and WebSocket | C-11, C-12, C-13, C-14, C-15, C-16, C-17, C-18, C-19 | Open |
+| 62 | Logs that Zeek splits: SMB files, shares and commands, LDAP searches, NTP control and private messages | LOG-04, LOG-05, LOG-15 | Open |
+| 63 | RADIUS, NTLM and SNMP, with their logs | P-02, P-03, P-05, LOG-01 | Open |
+| 64 | SOCKS 4 and 5 with its log, and the connection inside SOCKS and HTTP `CONNECT` | P-04, LOG-01 | Open |
+| 65 | RDP with its log, and RDP over UDP by name | P-01, LOG-01 | Open |
+| 66 | DCE-RPC over TCP and in SMB pipes, with the names of operations and its log | P-06, LOG-01 | Open |
+| 67 | The tunnels of each connection, `tunnel.log`, Teredo, PPTP, 802.11 in GRE, GRE over UDP, and skipping bytes before the first header | L-16, LOG-09, L-01, L-12, L-13, L-14, L-17 | Open |
+| 68 | Inventory: known hosts, services and certificates, software versions, and logs of their own for intelligence and signature matches | LOG-06, LOG-07, LOG-08 | Open |
+| 69 | Long runs: log rotation, health logs, telemetry and what is running | FMT-02, LOG-10, LOG-18, LOG-20 | Open |
+| 70 | MQTT, RFB, IRC and XMPP, with their logs | P-07, P-08, P-09, P-11, LOG-02 | Open |
+| 71 | SMB1 commands | P-14 | Open |
+| 72 | OCSP answers and Windows programs, with their logs | P-16, LOG-11, LOG-12 | Open |
+| 73 | Logs about the analysis and the network: failed analyzers, unknown protocols, traceroute, multicast and alarms | LOG-13, LOG-14, LOG-17, LOG-19 | Open |
+| 74 | Industrial networks: DNP3, and Modbus devices and register changes | P-10, LOG-03, LOG-16 | Open |
+| 75 | Remote shells and file sharing of Unix: Telnet, rlogin, and RPC with the port mapper, NFS and mount | X-02 | Open |
+| 76 | Older protocols: NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP | X-02, P-12 | Open |
+| 77 | Remaining formats: Novell 802.3, AYIYA, choice of logs and columns, and SQLite | L-08, L-09, FMT-03, FMT-04 | Open |
+
+The layout comes first, because every new log needs its columns in it. SwiftBeat's present layout stays the default. Then come the protocols and tunnels that the document marks "Do", then "Maybe", and those marked "Skip" are in phases 73, 76 and 77.
+
+Each new protocol gets a decoder in SwiftPacket, an analyzer in SwiftFlow, its log, policy event and rule protocol in SwiftBeat, and flows with a truth record here. A phase is done when `CheckSwiftBeat.py` finds no difference and the logs of Zeek's own captures agree with Zeek's expected logs, or the difference is explained.
+
+| | Now | After phase 67 | After phase 77 |
+| --- | --- | --- | --- |
+| Application protocols | 21 of 33 | 27 | 33 |
+| Link and tunnel decoding | 28 of 32 | 30 | 32 |
+| Logs | 23 of 74 | 36 | 67 |
+
+The older analyzers of X-02 are not among the 33 protocols.
+
+- Done before phase 57: L-02 to L-07, L-10, L-11 and P-13.
+- Not planned: LOG-21 and LOG-22. These 7 logs report Zeek's messages between processes, its cluster, and its control of firewalls and switches. SwiftBeat has none of these, and they belong to section 4.
+- Some phases need a part of section 4: F-06 and F-11 in phase 60, F-16 in phase 68, and F-15 and F-20 in phase 69. Only what the logs need is included.
