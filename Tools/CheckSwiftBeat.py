@@ -7,6 +7,8 @@ Runs `swiftbeat logs` on example captures, with and without the keys of their en
 and checks conn.log, http.log, dns.log, ssl.log, x509.log, ssh.log, quic.log and the logs with a line
 for each command field by field. files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
 entry. The EVE file must have the same records as these logs.
+Zeek's logs of industrial networks, `dnp3`, `known_modbus` and `modbus_register_change`, are compared with
+what ZeekIndustrial.py reads in a capture.
 Differences are grouped by kind, and give exit status 1.
 """
 
@@ -19,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 
+import ZeekIndustrial
+
 EPOCH = 1_700_000_000
 STATES = {
     "closed": "SF", "closedByServer": "SF", "reset": "RSTO", "resetByServer": "RSTR",
@@ -27,7 +31,7 @@ STATES = {
 COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
-    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp")} | {
+    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "dnp3", "bgp", "tacacs", "websocket", "sftp")} | {
     f"{first}-{second}": f"{first}_{second}"
     for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
@@ -443,6 +447,39 @@ def check_exports(options, path, folder):
     return len(found)
 
 
+def check_industrial(options, root, folder):
+    """Compare Zeek's logs of DNP3 and Modbus with the messages in a capture, and return the number of rows."""
+    profile = json.loads((root / "flows-coverage.json").read_text())
+    profile["services"] = [service for service in profile["services"] if service["name"] in ("modbus", "dnp3", "dnp3-udp")]
+    path, capture, logs = folder / "industrial.json", folder / "industrial.pcap", folder / "industrial"
+    path.write_text(json.dumps(profile))
+    subprocess.run([options.bench, "flows", "--profile", path, "--count", "1200", "--seed", options.seed, capture],
+                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([options.swiftbeat, "logs", "-r", capture, "--layout", "zeek", "--log-dir", logs, "--json"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    known, changes = ZeekIndustrial.modbus_rows(capture)
+    messages = ZeekIndustrial.dnp3_rows(capture)
+    capture.unlink()
+    names = lambda row: (row["host"], row["device_type"])
+    found = sorted(map(names, read(logs / "known_modbus.log")))
+    if not known or found != sorted(map(names, known)):
+        return f"known_modbus.log has {len(found)} rows instead of {len(known)}, or others"
+    order = lambda row: (row[0], row[1], row[2].get("register", 0))
+    for log, wanted in (("dnp3", messages), ("modbus_register_change", changes)):
+        rows = [(((row["id.orig_h"], row["id.orig_p"]), (row["id.resp_h"], row["id.resp_p"])), row["ts"], row)
+                for row in read(logs / f"{log}.log")]
+        if not wanted or len(rows) != len(wanted):
+            return f"{log}.log has {len(rows)} rows instead of {len(wanted)}"
+        for (ends, time, row), (others, moment, expected) in zip(sorted(rows, key=order), sorted(wanted, key=order)):
+            for name, value in expected.items():
+                seen = row.get(name)
+                if seen != value and not (name == "delta" and seen is not None and abs(seen - value) < 5e-6):
+                    return f"{log}.log {name} is {seen}, expected {value} in {ends}"
+            if ends != others or abs(time - moment) > 2e-6:
+                return f"{log}.log has a row at {time} for {ends}, expected {moment} for {others}"
+    return len(known) + len(messages) + len(changes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bench")
@@ -509,6 +546,9 @@ def main():
             result = check_exports(options, path, pathlib.Path(name))
             failed |= isinstance(result, str)
             print(f"{path.stem}: {result if isinstance(result, str) else f'all {result} records match'}")
+        result = check_industrial(options, root, pathlib.Path(name))
+        failed |= isinstance(result, str)
+        print(f"industrial logs of Zeek: {result if isinstance(result, str) else f'all {result} rows match'}")
     sys.exit(failed)
 
 

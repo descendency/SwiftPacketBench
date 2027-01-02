@@ -14,7 +14,14 @@ extension DecodeCoverage {
     "modbus": Check(
       scope: ["function", "exception", "diagnostic", "file", "identification", "interface", "session.gateway"],
       observe: modbus),
+    "dnp3": dnp3, "dnp3-udp": dnp3,
   ]
+  private static let dnp3 = Check(
+    scope: [
+      "function", "indication", "qualifier", "object", "command", "status", "message.several-frames",
+      "message.several-fragments", "link", "session.broadcast",
+    ],
+    observe: dnp3)
 
   private static func bgp(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
     let families: [BGPFamily: String] = [
@@ -163,6 +170,54 @@ extension DecodeCoverage {
         case .encapsulated(let type, _): if type == 13 { shown.insert("interface.canopen") }
         default: break
         }
+      }
+    }
+    return shown
+  }
+
+  private static func dnp3(_ flow: Flow, _ record: ExpectedFlow) -> Set<String> {
+    var shown = Set<String>()
+    func read(_ frame: DNP3Frame, _ reassembler: inout DNP3Reassembler) {
+      guard let message = reassembler.add(frame) else {
+        if let name = frame.functionName, frame.userData.isEmpty || frame.function == 3 { shown.insert("link.\(name)") }
+        if !frame.userData.isEmpty { shown.insert("message.several-frames") }
+        return
+      }
+      if frame.isPrimary, frame.function == 3 { shown.insert("link.CONFIRMED_USER_DATA") }
+      if frame.isBroadcast { shown.insert("session.broadcast") }
+      if message.function != .response { shown.insert("function.\(message.function.name ?? "unknown")") }
+      if !message.isFirst { shown.insert("message.several-fragments") }
+      shown.formUnion((message.indications?.names ?? []).map { "indication.\($0)" })
+      let (objects, isComplete) = message.objects
+      // A truth record never has this, so an object that the decoder cannot read shows.
+      if !isComplete { shown.insert("object.unknown") }
+      for object in objects {
+        shown.insert("object.\(object.group):\(object.variation)")
+        shown.insert(String(format: "qualifier.%02X", object.qualifier))
+        shown.formUnion(object.relayCommands.map { "command.\($0.operation)" })
+        guard message.function.isResponse else { continue }
+        for status in object.relayCommands.map(\.status) + object.setPoints.map(\.status) where status.rawValue != 0 {
+          shown.insert("status.\(status)")
+        }
+        for case .status(_, _, let code) in object.files where code != 0 {
+          shown.insert("status.\(DNP3FileStatus(rawValue: code))")
+        }
+        shown.formUnion(object.securityErrors.map { "status.\($0)" })
+      }
+    }
+    func frame(_ data: Data) -> (DNP3Frame, Int)? {
+      guard case .frame(let frame) = DNP3Frame.parse(data) else { return nil }
+      return (frame, frame.bytesConsumed)
+    }
+    if record.transport == .tcp {
+      for stream in [flow.client, flow.server] {
+        var reassembler = DNP3Reassembler()
+        for frame in messages(stream, frame) { read(frame, &reassembler) }
+      }
+    } else {
+      var reassemblers = [DNP3Reassembler(), DNP3Reassembler()]
+      for datagram in flow.datagrams {
+        for frame in messages(datagram.layer.layerContents + datagram.layer.layerPayload, frame) { read(frame, &reassemblers[datagram.fromServer ? 1 : 0]) }
       }
     }
     return shown
