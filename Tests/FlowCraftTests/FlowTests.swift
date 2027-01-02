@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 26668)
-  #expect(hash == 9_848_591_671_102_266_295)
+  #expect(result.packets.count == 4094)
+  #expect(hash == 1_896_364_114_293_738_972)
 }
 
 @Test func everyCaseBuilds() throws {

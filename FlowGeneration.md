@@ -19,7 +19,7 @@ A protocol model lists every behaviour that its specifications define, with the 
 
 | Model | Known behaviours | Generated | Not generated |
 | --- | --- | --- | --- |
-| `http` | 96 | 90 (93.8%) | gzip transfer coding, folded headers, Brotli, Zstandard, Digest authentication, WebDAV |
+| `http` | 99 | 93 (93.9%) | gzip transfer coding, folded headers, Brotli, Zstandard, Digest authentication, WebDAV |
 | `dns` | 94 | 86 (91.5%) | TSIG and its two errors, DSO and its error, STATUS, APL, HIP |
 | `dns-tcp` | 96 | 88 (91.7%) | The same as `dns` |
 | `tls` | 117 | 107 (91.5%) | Anonymous and SRP exchanges, X448, DEFLATE, maximum fragment length, heartbeat, delegated credentials, raw public keys, accepted Encrypted ClientHello, `record_overflow` |
@@ -46,8 +46,41 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `sip-tcp` | 200 | 195 (97.5%) | The same as `sip`, and TLS and WebSocket |
 | `dhcp` | 103 | 99 (96.1%) | Broadcasts on the local link, bulk queries, `FORCERENEW`, authentication |
 | `bgp` | 131 | 124 (94.7%) | BGPsec, `ATTR_SET`, VPLS, segment routing policies, TCP MD5 and TCP-AO |
-| `modbus` | 59 | 58 (98.3%) | TLS |
+| `modbus` | 61 | 60 (98.4%) | TLS |
 | `coap` | 93 | 87 (93.5%) | Q-Block, multicast, DTLS, OSCORE, extended tokens |
+| `dnp3` | 265 | 260 (98.1%) | Data sets, TLS |
+| `dnp3-udp` | 263 | 259 (98.5%) | Data sets |
+| `radius` | 27 | 23 (85.2%) | Disconnect and CoA requests, TCP, TLS |
+| `radius-accounting` | 29 | 29 (100.0%) |  |
+| `snmp` | 55 | 53 (96.4%) | TCP, DTLS |
+| `snmp-trap` | 17 | 17 (100.0%) |  |
+| `rdp` | 65 | 62 (95.4%) | RDSTLS, RDS AAD, Kerberos |
+| `rdpeudp` | 18 | 16 (88.9%) | TLS and DTLS inside |
+| `mqtt` | 103 | 101 (98.1%) | TLS, WebSocket |
+| `rfb` | 40 | 38 (95.0%) | ZRLE, TLS |
+| `irc` | 118 | 117 (99.2%) | Implicit TLS |
+| `xmpp` | 91 | 89 (97.8%) | Compression, implicit TLS |
+| `xmpp-server` | 22 | 21 (95.5%) | Implicit TLS |
+| `ocsp` | 38 | 36 (94.7%) | Service locator, archive cutoff |
+| `pe` | 34 | 34 (100.0%) |  |
+| `telnet` | 37 | 32 (86.5%) | SRP, line mode, TN3270E, TLS |
+| `rlogin` | 11 | 11 (100.0%) |  |
+| `rsh` | 7 | 7 (100.0%) |  |
+| `portmapper` | 33 | 33 (100.0%) |  |
+| `portmapper-tcp` | 33 | 33 (100.0%) |  |
+| `mount` | 33 | 33 (100.0%) |  |
+| `nfs` | 123 | 120 (97.6%) | Callbacks, `LAYOUTGET`, `GETXATTR` |
+| `nfs-udp` | 77 | 77 (100.0%) |  |
+| `netbios-ns` | 20 | 19 (95.0%) | Broadcasts |
+| `netbios-dgm` | 16 | 14 (87.5%) | Errors, fragments |
+| `netbios-ssn` | 10 | 10 (100.0%) |  |
+| `ident` | 13 | 13 (100.0%) |  |
+| `finger` | 10 | 10 (100.0%) |  |
+| `bittorrent` | 28 | 25 (89.3%) | Encrypted peers, uTP, hash requests |
+| `bittorrent-dht` | 13 | 9 (69.2%) | IPv6 nodes, stored items, sampling |
+| `bittorrent-tracker` | 18 | 16 (88.9%) | gzip, UDP |
+| `gnutella` | 20 | 18 (90.0%) | UDP, TLS |
+| `ncp` | 28 | 27 (96.4%) | Signatures |
 
 HTTP covers nine methods, all current status codes in RFC 9110, six others, message framing, reuse, pipelining, ranges, conditions, content codings, authentication, forms, server-sent events, tunnels and WebSocket. DNS covers 42 record types, 13 response codes, updates, notifications, zone transfers, EDNS options and the change to TCP after a truncated answer.
 
@@ -58,6 +91,12 @@ The mail models cover logins, STARTTLS, message transfer, mailbox commands and r
 FTP opens a second connection for each transfer, from the client in passive mode and from server port 20 in active mode. The data connections have `"protocol": "ftp-data"` in the truth file. The last reply on the control connection waits for the data. Protected sessions encrypt both.
 
 SMB covers dialects 2.0.2 through 3.1.1, all 19 commands, NTLM, Kerberos, guest and anonymous logins, signing, encryption, linked calls, waiting calls and 29 status codes. LDAP covers simple and SASL logins, STARTTLS, searches, updates, 17 controls and 39 result codes. Kerberos covers logins, service tickets, referrals, delegation and refusals. A Kerberos answer that does not fit a datagram makes the client ask again over TCP.
+
+`dnp3` covers every function and indication, over 140 object variations, files, secure authentication, broadcasts and stations behind a gateway. `radius` and `snmp` cover logins with challenges, accounting, and SNMP 1, 2c and 3 with real signatures and encryption. `rdp` covers every kind of protection, refusals and login failures, `rdpeudp` its handshakes over UDP. What RDP's own encryption carries is random.
+
+`mqtt`, `rfb`, `irc` and `xmpp` cover whole sessions with their logins and refusals, and IRC sends files over connections of their own. `ocsp` asks about certificates with GET and POST, with every failure and every reason of a revocation. `pe` loads Windows programs for three machines, as programs, libraries, drivers and firmware, and malformed ones.
+
+`telnet`, `rlogin` and `rsh` log in, succeed and fail. The port mapper, `mount` and `nfs` cover ONC RPC over TCP and UDP. The NetBIOS models, `ident`, `finger`, the BitTorrent models, `gnutella` and `ncp` cover older protocols that are still seen.
 
 `http2` is clear text with prior knowledge, and `h2` runs inside TLS. `quic` carries HTTP/3, and DNS in one case. All three cover pages, APIs, gRPC, tunnels, WebSocket, server push, header compression with dynamic tables, flow control and the errors of each specification with the mistake that causes them. QUIC adds versions 1 and 2, resumption, early data, Retry, version negotiation, key updates, new connection IDs, datagrams and stateless resets. A QUIC receiver acknowledges in growing steps, which is rarer than real clients do.
 
@@ -81,7 +120,7 @@ TLS, SSH and QUIC connections use real key schedules and encryption with AES-GCM
 
 SMB logins compute real NTLM proofs and session keys. Signatures use HMAC-SHA256, AES-CMAC or AES-GMAC, and encrypted sessions use AES-CCM or AES-GCM. TACACS+ bodies are hidden with the shared secret. LDAP sessions that Kerberos or NTLM seals are encrypted for real, with a ticket that the key of the server opens. The tickets of the `kerberos` models are random bytes.
 
-The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key. LDAP adds `KERBEROS_KEY` with the encryption type and key of the server, or `NTLM_HASH` with the password hash. There is also `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`, SIP `SIP_PASSWORD`, and NTP `NTP_KEY` for signed messages and `NTS_KEYS` with the unique identifier and both keys. Collect the TLS secrets into one file with
+The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key. RADIUS adds `RADIUS_SECRET`, SNMP `SNMP_KEYS` with the keys for signatures and encryption (`-` for none), and logins over HTTP `NTLM_HASH`. LDAP adds `KERBEROS_KEY` with the encryption type and key of the server, or `NTLM_HASH` with the password hash. There is also `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`, SIP `SIP_PASSWORD`, and NTP `NTP_KEY` for signed messages and `NTS_KEYS` with the unique identifier and both keys. Collect the TLS secrets into one file with
 
 ```sh
 jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > keys.txt
@@ -355,7 +394,7 @@ Each record says twice what an encrypted connection should show: without secrets
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions, those of LDAP with [FlowKerberos.py](Tools/FlowKerberos.py), and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions, those of LDAP with [FlowKerberos.py](Tools/FlowKerberos.py), and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowIndustrial.py](Tools/FlowIndustrial.py) reads DNP3 and checks every CRC. [FlowAccess.py](Tools/FlowAccess.py) reads RADIUS, SNMP and NTLM logins, [FlowRDP.py](Tools/FlowRDP.py) RDP, and [FlowMessaging.py](Tools/FlowMessaging.py) MQTT, RFB, IRC and XMPP. [FlowContents.py](Tools/FlowContents.py) reads OCSP messages and Windows programs, [FlowRemote.py](Tools/FlowRemote.py) remote shells, the port mapper, MOUNT and NFS, and [FlowPeers.py](Tools/FlowPeers.py) NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 [FlowLinks.py](Tools/FlowLinks.py) reads what lies between flows. Each looked-up connection must go to an address from the answer, start after it and use the same name. The shares of links, roles and services must agree with the profile within the range of chance.
 
@@ -430,6 +469,10 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 - `conn.log`, `http.log`, `dns.log`, `ssl.log`, `x509.log`, `ssh.log` and `quic.log`
 - `smtp.log`, `imap.log`, `pop3.log`, `ftp.log`, `smb.log`, `kerberos.log`, `ldap.log`, `mysql.log`, `postgresql.log` and `redis.log`
 - `sip.log`, `dhcp.log`, `ntp.log`, `syslog.log`, `bgp.log`, `modbus.log`, `coap.log` and `tacacs.log`
+- `dnp3.log`, `radius.log`, `snmp.log`, `ntlm.log`, `rdp.log` and `rdpeudp.log`
+- `mqtt.log`, `rfb.log`, `irc.log`, `irc_dcc_data.log`, `xmpp.log`, `ocsp.log` and `pe.log`
+- `telnet.log`, `rlogin.log`, `rsh.log`, `portmapper.log`, `mount.log`, `nfs.log`, `netbios.log`, `ident.log`, `finger.log`, `bittorrent.log`, `bittorrent_tracker.log`, `gnutella.log` and `ncp.log`
+- `dnp3.log`, `known_modbus.log` and `modbus_register_change.log` with Zeek's columns
 
 In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is compared with the expected files of mail, FTP, SMB and SFTP, and with EVE. Each profile runs a second time with `--key-log`, and then also has `websocket.log`, `ftp_data.log` and the logs of SSH contents. `netflow.log`, `sflow.log` and `sflow_counters.log` are compared with the records of each exporter example.
 
@@ -437,7 +480,7 @@ In `weird.log`, each gap must belong to a connection that lost bytes, and valid 
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.46. With that, all records of about 40,000 flows match for the seeds 1, 7 and 11. The column `details` is only compared in SwiftFlow.
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.47. With that, all records of about 40,000 flows match for the seeds 1, 7 and 11. The column `details` is only compared in SwiftFlow.
 
 ## Limits
 
@@ -522,37 +565,39 @@ Phases 58 to 77 bring SwiftBeat to sections 1, 2 and 3 of its `Docs/ZeekCoverage
 | 60 | Zeek's columns for files, notices and anomalies. Needs SHA-1 and files saved to disk, and the suppression of repeated notices | C-08, C-09, C-10 | Done, except for the anomalies that only Zeek has |
 | 61 | Zeek's columns for the other protocols: mail, FTP, DHCP, SIP, Kerberos, LDAP, databases, NTP, Modbus, syslog and WebSocket | C-11, C-12, C-13, C-14, C-15, C-16, C-17, C-18, C-19 | Done, except for the points below |
 | 62 | Logs that Zeek splits: SMB files, shares and commands, LDAP searches, NTP control and private messages | LOG-04, LOG-05, LOG-15 | Done |
-| 63 | RADIUS, NTLM and SNMP, with their logs | P-02, P-03, P-05, LOG-01 | Open |
+| 63 | RADIUS, NTLM and SNMP, with their logs | P-02, P-03, P-05, LOG-01 | Done, except for NTLM in DCE-RPC (phase 66) |
 | 64 | SOCKS 4 and 5 with its log, and the connection inside SOCKS and HTTP `CONNECT` | P-04, LOG-01 | Open |
-| 65 | RDP with its log, and RDP over UDP by name | P-01, LOG-01 | Open |
+| 65 | RDP with its log, and RDP over UDP by name | P-01, LOG-01 | Done |
 | 66 | DCE-RPC over TCP and in SMB pipes, with the names of operations and its log | P-06, LOG-01 | Open |
 | 67 | The tunnels of each connection, `tunnel.log`, Teredo, PPTP, 802.11 in GRE, GRE over UDP, and skipping bytes before the first header | L-16, LOG-09, L-01, L-12, L-13, L-14, L-17 | Open |
 | 68 | Inventory: known hosts, services and certificates, software versions, and logs of their own for intelligence and signature matches | LOG-06, LOG-07, LOG-08 | Open |
 | 69 | Long runs: log rotation, health logs, telemetry and what is running | FMT-02, LOG-10, LOG-18, LOG-20 | Open |
-| 70 | MQTT, RFB, IRC and XMPP, with their logs | P-07, P-08, P-09, P-11, LOG-02 | Open |
+| 70 | MQTT, RFB, IRC and XMPP, with their logs | P-07, P-08, P-09, P-11, LOG-02 | Done |
 | 71 | SMB1 commands | P-14 | Open |
-| 72 | OCSP answers and Windows programs, with their logs | P-16, LOG-11, LOG-12 | Open |
+| 72 | OCSP answers and Windows programs, with their logs | P-16, LOG-11, LOG-12 | Done |
 | 73 | Logs about the analysis and the network: failed analyzers, unknown protocols, traceroute, multicast and alarms | LOG-13, LOG-14, LOG-17, LOG-19 | Open |
-| 74 | Industrial networks: DNP3, and Modbus devices and register changes | P-10, LOG-03, LOG-16 | Open |
-| 75 | Remote shells and file sharing of Unix: Telnet, rlogin, and RPC with the port mapper, NFS and mount | X-02 | Open |
-| 76 | Older protocols: NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP | X-02, P-12 | Open |
+| 74 | Industrial networks: DNP3, and Modbus devices and register changes | P-10, LOG-03, LOG-16 | Done |
+| 75 | Remote shells and file sharing of Unix: Telnet, rlogin, and RPC with the port mapper, NFS and mount | X-02 | Done, except for the result of each operation in NFS 4 |
+| 76 | Older protocols: NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP | X-02, P-12 | Done, except for uTP, UDP trackers and encrypted peers |
 | 77 | Remaining formats: Novell 802.3, AYIYA, choice of logs and columns, and SQLite | L-08, L-09, FMT-03, FMT-04 | Open |
 
 The layout comes first, because every new log needs its columns in it. SwiftBeat's present layout stays the default. Then come the protocols and tunnels that the document marks "Do", then "Maybe", and those marked "Skip" are in phases 73, 76 and 77.
 
 Each new protocol gets a decoder in SwiftPacket, an analyzer in SwiftFlow, its log, policy event and rule protocol in SwiftBeat, and flows with a truth record here. A phase is done when `CheckSwiftBeat.py` finds no difference and the logs of Zeek's own captures agree with Zeek's expected logs, or the difference is explained.
 
-| | Now | After phase 67 | After phase 77 |
+| | Now | After phases 64, 66 and 67 | After phase 77 |
 | --- | --- | --- | --- |
-| Application protocols | 21 of 33 | 27 | 33 |
+| Application protocols | 31 of 33 | 33 | 33 |
 | Link and tunnel decoding | 28 of 32 | 30 | 32 |
-| Logs | 29 of 74 | 36 | 67 |
+| Logs | 43 of 74 | 46 | 67 |
 
 The older analyzers of X-02 are not among the 33 protocols.
 
 - Open from phase 59: `history` of QUIC, `curve` and `ssl_history` of DTLS, certificates of clients, `auth_success` and `auth_attempts` of SSH, and bodies of HTTP that are compressed or have several parts.
 - Open from phase 60: the anomalies that SwiftFlow does not find, and one file for several partial answers of HTTP.
 - Open from phase 61: certificates and tickets inside other protocols for Kerberos, LDAP over UDP, notices of PostgreSQL, the values in arrays of Redis, syslog without a priority, and messages of SIP, DHCP and PostgreSQL that were sent again after the answer.
+- Open from phases 63 to 76: RDP's own encryption, TLS inside RDP over UDP, MQTT over WebSocket, RFB inside TLS, SNMP over TCP, RADIUS over TCP, and Zeek's anomalies for these protocols.
+- In Zeek's captures, every line of its expected `radius`, `rdp`, `mqtt`, `rfb`, `irc`, `dnp3`, `ocsp` and `modbus_register_change` logs has a counterpart. `pe` has 3 of 4 and `snmp` 1 of 2. `ntlm` has 1 of 6, because the others are inside DCE-RPC.
 - Zeek's 852 test captures, compared with its expected logs: 42,149 of 42,174 lines in 17 of the logs of phases 61 and 62 have a counterpart. DHCP and PostgreSQL were compared by eye. 10 of the other 25 are syslog, 8 of them from a test that decodes another protocol as syslog.
 - Found in Zeek's captures and not in the document: frames of Cisco FabricPath (EtherType 0x8903), for phase 77.
 - Done before phase 57: L-02 to L-07, L-10, L-11 and P-13.

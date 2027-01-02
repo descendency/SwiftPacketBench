@@ -312,7 +312,7 @@ swift Tools/RunSuite.swift "$bin/swift-packet-bench" suite-16000 16000
 "$bin/swift-packet-bench" replay browsing.pcap --workers 1,2,4,6,8 --warmup 1 --repeat 9
 "$bin/swift-packet-bench" replay browsing.pcap --workers 8 --in-flight 64 --warmup 1 --repeat 5
 
-"$bin/swift-packet-bench" flows --profile Examples/flows-coverage.json --count 4400 --truth flows.jsonl \
+"$bin/swift-packet-bench" flows --profile Examples/flows-coverage.json --count 7600 --truth flows.jsonl \
   --exporter Examples/export-ipfix.json --export export.pcap flows.pcap
 "$bin/swift-packet-bench" decoders flows.pcap flows.jsonl --export export.pcap
 
