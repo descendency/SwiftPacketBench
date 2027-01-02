@@ -9,7 +9,7 @@ import PacketCraft
 
 /// Internet messages of RFC 5322 with the MIME structures that mail programs send.
 enum MailMessage: String, CaseIterable {
-  case plain, quotedPrintable, alternative, attachment, related, calendar, forwarded
+  case plain, quotedPrintable, alternative, attachment, related, calendar, forwarded, files
   case report, receipt, pgpSigned, smimeSigned, dkim, dotted
 
   /// The behaviour that a message of this form shows.
@@ -22,6 +22,7 @@ enum MailMessage: String, CaseIterable {
     case .related: "content.related"
     case .calendar: "content.calendar"
     case .forwarded: "content.forwarded"
+    case .files: "content.several-files"
     case .report: "content.delivery-report"
     case .receipt: "content.read-receipt"
     case .pgpSigned: "content.pgp-signed"
@@ -31,40 +32,46 @@ enum MailMessage: String, CaseIterable {
     }
   }
 
+  /// A message with several files shows what its parts do.
+  var shown: Set<String> {
+    self == .files
+      ? [behaviour, Self.attachment.behaviour, Self.quotedPrintable.behaviour, Self.forwarded.behaviour] : [behaviour]
+  }
+
   static let behaviours: KeyValuePairs<String, String> = [
     "RFC 5322": "content.text", "RFC 5321 section 4.5.2": "content.dot-stuffed",
     "RFC 2045": "content.quoted-printable", "RFC 2046": "content.alternative content.attachment content.forwarded",
-    "RFC 2387": "content.related", "RFC 6047": "content.calendar", "RFC 3464": "content.delivery-report",
+    "RFC 2183": "content.several-files", "RFC 5321 section 4.5.3.1.7": "content.large", "RFC 2387": "content.related", "RFC 6047": "content.calendar", "RFC 3464": "content.delivery-report",
     "RFC 8098": "content.read-receipt", "RFC 3156": "content.pgp-signed",
     "RFC 8551": "content.smime-signed content.smime-encrypted", "RFC 6376": "content.dkim",
   ]
 
   /// The largest attachment.
   static let limit = 1 << 24
+  /// Many monitors do not read messages of this size.
+  static let large = 5 << 20
 
   /// A message and the files that a monitor should find in it.
   struct Mail {
     var content: Content
     /// `message_file` for the whole message, and `attachments` for the parts with a file name.
     var fields: [String: String]
-    /// SwiftFlow hashes longer messages without reading them.
-    static let readLimit = 4 << 20
   }
 
   func mail(
     from: String = "alice@example.test", to: String = "bob@example.net", size: Int, _ rng: inout FixtureRandom
   ) -> Mail {
-    var attachment: String?
-    let content = content(from: from, to: to, size: size, &rng, &attachment)
+    var attachments = [String]()
+    let content = content(from: from, to: to, size: size, &rng, &attachments)
     var digest = FileDigest()
     digest.add(content)
     var fields = ["message_file": digest.text()!]
-    if content.count <= Mail.readLimit { fields["attachments"] = attachment }
+    if !attachments.isEmpty { fields["attachments"] = attachments.joined(separator: ", ") }
     return Mail(content: content, fields: fields)
   }
 
   private func content(
-    from: String, to: String, size: Int, _ rng: inout FixtureRandom, _ attachment: inout String?
+    from: String, to: String, size: Int, _ rng: inout FixtureRandom, _ attachments: inout [String]
   ) -> Content {
     let number = rng.next() % 1_000_000
     let mark = "=_part_\(number)"
@@ -94,16 +101,16 @@ enum MailMessage: String, CaseIterable {
       result.append("--\(mark)--\r\n")
       return result
     }
-    func named(_ name: String, _ content: Content) {
+    func add(_ name: String, _ content: Content) {
       var digest = FileDigest()
       digest.add(content)
-      attachment = digest.text(name: name)
+      attachments.append(digest.text(name: name)!)
     }
     func binary(_ count: Int, name: String? = nil) -> Content {
       // 57 bytes fill one line of base64.
       let bytes = rng.bytes(57)
       let rows = max(1, count / 57)
-      if let name { named(name, Content(Array(repeating: bytes, count: rows).flatMap { $0 })) }
+      if let name { add(name, Content(Array(repeating: bytes, count: rows).flatMap { $0 })) }
       return Content(String(repeating: Data(bytes).base64EncodedString() + "\r\n", count: rows))
     }
     let note = Content("See below.\r\n")
@@ -150,6 +157,33 @@ enum MailMessage: String, CaseIterable {
       body = parts(
         "mixed", part("Content-Type: text/plain", body: note),
         part("Content-Type: message/rfc822", body: inner))
+    case .files:
+      // Parts with every encoding, and a message that is a file and holds another one.
+      let rows = max(1, min(size, Self.limit) / 128)
+      func named(_ name: String, _ type: String, _ encoding: String, _ body: Content) -> Content {
+        part(
+          "Content-Type: \(type)", "Content-Transfer-Encoding: \(encoding)",
+          "Content-Disposition: attachment; filename=\"\(name)\"", body: body)
+      }
+      let pdf = named("report.pdf", "application/pdf", "base64", binary(min(size, Self.limit) / 2, name: "report.pdf"))
+      add("prices.csv", Content(String(repeating: "Größe;1=1;ja\r\n", count: rows)))
+      let csv = named(
+        "prices.csv", "text/csv; charset=utf-8", "quoted-printable",
+        Content(String(repeating: "Gr=C3=B6=C3=9Fe;=\r\n1=3D1;ja\r\n", count: rows)))
+      add("notes.txt", text)
+      let notes = named("notes.txt", "text/plain", "7bit", text)
+      let place = attachments.count
+      let inner = Content(
+        "From: <carol@example.net>\r\nTo: <\(from)>\r\nSubject: Original\r\n"
+          + "Date: Mon, 13 Nov 2023 10:00:00 +0000\r\nMIME-Version: 1.0\r\n"
+          + "Content-Type: multipart/mixed; boundary=\"=_inner_\(number)\"\r\n\r\n--=_inner_\(number)\r\n"
+          + "Content-Type: image/png; name=\"photo.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+        + binary(min(size, Self.limit) / 8, name: "photo.png") + Content("\r\n--=_inner_\(number)--\r\n")
+      add("original.eml", inner)
+      attachments.swapAt(place, place + 1)
+      body = parts(
+        "mixed", part("Content-Type: text/plain", body: note), pdf, csv, notes,
+        named("original.eml", "message/rfc822", "7bit", inner))
     case .report:
       subject = "Undelivered Mail Returned to Sender"
       let status = """
@@ -171,7 +205,7 @@ enum MailMessage: String, CaseIterable {
       let armor =
         "-----BEGIN PGP SIGNATURE-----\r\n\r\n" + Data(rng.bytes(45)).base64EncodedString()
         + "\r\n=abcd\r\n-----END PGP SIGNATURE-----\r\n"
-      named("signature.asc", Content(armor))
+      add("signature.asc", Content(armor))
       body = parts(
         "signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"",
         part("Content-Type: text/plain", body: text),

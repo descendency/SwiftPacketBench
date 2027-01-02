@@ -109,13 +109,14 @@ struct POP3Model: ProtocolModel {
 
   /// Lists, reads and perhaps deletes messages.
   private static func collect(
-    _ out: inout ConversationBuilder, kinds: [MailMessage]? = nil, deletes: Bool = true
+    _ out: inout ConversationBuilder, kinds: [MailMessage]? = nil, size: Int? = nil,
+    deletes: Bool = true
   ) {
     let count = kinds?.count ?? min(out.exchanges(), 100)
     var messages = [(MailMessage, MailMessage.Mail)]()
     for number in 0..<count {
       let kind = kinds?[number] ?? out.pick(MailMessage.allCases)
-      let size = out.downSize()
+      let size = size ?? out.downSize()
       messages.append((kind, kind.mail(size: size, &out.rng)))
     }
     let total = messages.reduce(0) { $0 + $1.1.content.count }
@@ -129,7 +130,7 @@ struct POP3Model: ProtocolModel {
       ask(
         "RETR \(number + 1)", "+OK \(message.count) octets", body: MailMessage.stuffed(message), &out,
         pause: number == 0 ? 0 : out.pause(), fields: mail.fields)
-      out.cover(kind.behaviour)
+      for name in kind.shown { out.cover(name) }
       if deletes { ask("DELE \(number + 1)", "+OK Marked for deletion", &out) }
     }
   }
@@ -173,7 +174,16 @@ struct POP3Model: ProtocolModel {
     Recipe("content.structured", 20) { out in
       greet(&out)
       enter(&out)
-      collect(&out, kinds: [.plain, .alternative, .attachment, .related, .calendar, .forwarded], deletes: false)
+      collect(
+        &out, kinds: [.plain, .alternative, .attachment, .related, .calendar, .forwarded, .files],
+        deletes: false)
+      quit(&out)
+    },
+    Recipe("content.large", 5) { out in
+      greet(&out)
+      enter(&out)
+      collect(&out, kinds: [.files], size: MailMessage.large)
+      out.cover("content.large")
       quit(&out)
     },
     Recipe("content.special", 20) { out in

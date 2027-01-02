@@ -21,10 +21,15 @@ def message_files(data):
         return " ".join([hashlib.sha256(content).hexdigest(), str(len(content)), *name])
     fields = {"message_file": digest(data)}
     message = email.message_from_bytes(data, policy=email.policy.default)
-    files = [digest(part.get_payload(decode=True), part.get_filename())
-             for part in message.walk() if part.get_filename()]
-    # Longer messages are not read.
-    if files and len(data) <= 4 << 20:
+    files = []
+    for part in message.walk():
+        if part.get_filename():
+            content = part.get_payload(decode=True)
+            if part.get_content_type() == "message/rfc822":
+                content = part.get_payload(0).as_bytes(policy=email.policy.compat32.clone(linesep="\r\n"))
+                need(content in data, "an enclosed message that reads differently")
+            files.append(digest(content, part.get_filename()))
+    if files:
         fields["attachments"] = ", ".join(files)
     return fields
 
@@ -41,6 +46,8 @@ def message_facts(data, stuffed=False, international=False):
             need(len(part.get_payload(decode=True)) > 0, "an empty attachment")
     top = message.get_content_type()
     head = data.partition(b"\r\n\r\n")[0]
+    if len(data) > 4 << 20:
+        seen.add("content.large")
     if top == "text/plain":
         if message["Content-Transfer-Encoding"] == "quoted-printable":
             need("Grüße" in message.get_content() and "Grüße" in message["Subject"], "bad encoded words")
@@ -61,7 +68,12 @@ def message_facts(data, stuffed=False, international=False):
             need(kinds[1:] == ["text/plain", "text/html"], "no alternatives")
             seen.add("content.alternative")
     elif top == "multipart/mixed":
-        if "message/rfc822" in kinds:
+        names = [part.get_filename() for part in message.walk() if part.get_filename()]
+        if len(names) > 1:
+            need(names == ["report.pdf", "prices.csv", "notes.txt", "original.eml", "photo.png"], "other files")
+            need("Größe;1=1;ja\n" in message.get_payload(2).get_content().replace("\r", ""), "a wrong table")
+            seen |= {"content.several-files", "content.attachment", "content.forwarded", "content.quoted-printable"}
+        elif "message/rfc822" in kinds:
             seen.add("content.forwarded")
         else:
             need([part.get_filename() for part in message.iter_attachments()] == ["report.pdf"],

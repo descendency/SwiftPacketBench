@@ -102,6 +102,10 @@ enum CoverageRules {
       "smime-signed": "application/pkcs7-signature",
     ]),
     "content.dkim": .test { $0.has(detail: "dkim") },
+    "content.several-files": .test { view in view.records.contains { $0.files.filter { $0.name != nil }.count == 5 } },
+    "content.large": .test { view in
+      view.records.contains { $0.files.count > 1 && $0.files[0].totalBytes > 4 << 20 }
+    },
     "content.quoted-printable": detail("transferEncoding"), "content.dot-stuffed": .left(.encoding),
   ]
 
