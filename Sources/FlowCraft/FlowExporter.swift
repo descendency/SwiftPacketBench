@@ -3,7 +3,7 @@ import PacketCraft
 
 /// How a router or probe summarizes the captured packets into flow records.
 public struct ExportSettings: Codable, Equatable, Sendable {
-  public enum Format: String, Codable, Sendable { case netflow5, netflow9, ipfix }
+  public enum Format: String, Codable, Sendable { case netflow5, netflow9, ipfix, sflow }
   public enum Transport: String, Codable, Sendable { case udp, tcp }
   public enum Container: String, Codable, Sendable {
     /// Packets from the exporter to the collector.
@@ -27,7 +27,7 @@ public struct ExportSettings: Codable, Equatable, Sendable {
   public var closeSeconds: UInt64?
   /// The oldest flow leaves early when there are more.
   public var cacheFlows: Int?
-  /// Only every packet with this distance is counted.
+  /// Only every packet with this distance is counted. In sFlow the distance is random, with this mean.
   public var sampling: Int?
   /// One record for both directions (RFC 5103).
   public var bidirectional: Bool?
@@ -43,6 +43,16 @@ public struct ExportSettings: Codable, Equatable, Sendable {
   public var firstTemplateSeconds: UInt64?
   /// Share of messages that never arrive. The sequence numbers show the gaps.
   public var lossPercent: Double?
+  /// sFlow: how much of each sampled packet is sent, or 0 for none.
+  public var headerBytes: Int?
+  /// sFlow: the agent also sends the header fields that it read itself.
+  public var packetFields: Bool?
+  /// sFlow: what the agent knows about the path of a packet, and counters of several kinds.
+  public var extendedRecords: Bool?
+  /// sFlow: numbers of sources and interfaces have words of their own.
+  public var expandedSamples: Bool?
+  /// sFlow: how often the counters are sent.
+  public var counterSeconds: UInt64?
 
   public init(format: Format) { self.format = format }
 
@@ -51,6 +61,18 @@ public struct ExportSettings: Codable, Equatable, Sendable {
       guard ok else { throw FlowError("Export: \(reason)") }
     }
     let ipfix = format == .ipfix
+    if format == .sflow {
+      let others: [Any?] = [
+        activeSeconds, idleSeconds, closeSeconds, cacheFlows, optionRecords, shortCounters, templateSeconds,
+        firstTemplateSeconds,
+      ]
+      try check(others.allSatisfy { $0 == nil }, "sFlow has samples and no flow records")
+      try check([0, nil].contains(headerBytes) || (64...256).contains(headerBytes!), "headerBytes must be 0 or 64 to 256")
+      try check((1...86_400).contains(counterSeconds ?? 1), "counterSeconds must be 1 to 86,400")
+    } else {
+      let others: [Any?] = [headerBytes, packetFields, extendedRecords, expandedSamples, counterSeconds]
+      try check(others.allSatisfy { $0 == nil }, "only sFlow has samples of packets")
+    }
     try check(ipfix || transport != .tcp, "only IPFIX can use TCP")
     try check(ipfix || container != .messages, "only IPFIX has a file format")
     try check(ipfix || bidirectional != true, "only IPFIX has records for both directions")
@@ -92,6 +114,14 @@ public struct ExportSettings: Codable, Equatable, Sendable {
     ("end.forced", "RFC 7012"), ("end.resources", "RFC 7012"),
     ("sampling.count", "RFC 5475"), ("sampling.random", "RFC 5475"), ("sampling.hash", "RFC 5475"),
     ("sequence.gap", "RFC 7011"), ("packet.fragment", "RFC 7012"), ("mediator.aggregated", "RFC 7015"),
+    ("sample.flow", "sFlow 5"), ("sample.counters", "sFlow 5"), ("sample.expanded", "sFlow 5"),
+    ("sample.discarded", "sFlow discarded packets"), ("packet.header", "sFlow 5"), ("packet.ethernet", "sFlow 5"),
+    ("packet.ipv4", "sFlow 5"), ("packet.ipv6", "sFlow 5"), ("path.switch", "sFlow 5"), ("path.router", "sFlow 5"),
+    ("path.gateway", "sFlow 5"), ("path.user", "sFlow 5"), ("path.url", "sFlow 5"), ("path.mpls", "sFlow 5"),
+    ("path.nat", "sFlow 5"), ("counters.interface", "sFlow 5"), ("counters.ethernet", "sFlow 5"),
+    ("counters.vlan", "sFlow 5"), ("counters.processor", "sFlow 5"), ("counters.token-ring", "sFlow 5"),
+    ("counters.vg", "sFlow 5"), ("counters.port-name", "sFlow LAG counters"), ("output.multiple", "sFlow 5"),
+    ("output.discarded", "sFlow 5"), ("agent.ipv6", "sFlow 5"),
   ].map { Behaviour(name: $0.0, source: $0.1) }
 }
 
@@ -119,7 +149,7 @@ public struct ExportedRecord: Codable, Equatable, Sendable {
   public var unread: Bool?
 }
 
-/// Meters packets as a router does, and writes NetFlow or IPFIX messages.
+/// Meters packets as a router does, and writes NetFlow or IPFIX messages. For sFlow it samples them as a switch does.
 public struct FlowExporter: Sendable {
   private struct Key: Hashable {
     var addresses: [UInt8]
@@ -148,9 +178,12 @@ public struct FlowExporter: Sendable {
   public private(set) var summary = Summary()
   /// Records whose message is complete. Empty this list to keep memory bounded.
   public var exported: [ExportedRecord] = []
+  /// The samples of sFlow whose datagram is complete. Empty this list as well.
+  public var sampled: [SampledRecord] = []
   /// Finished packets for the capture, or whole messages.
   public var output: [GeneratedPacket] = []
 
+  private var agent: SFlowAgent?
   private var cache: [Key: Entry] = [:]
   private var order: UInt64 = 0
   private var second: UInt64 = 0
@@ -190,16 +223,24 @@ public struct FlowExporter: Sendable {
       "format.\(settings.format.rawValue)",
       settings.container == .messages ? "container.file" : "transport.\((settings.transport ?? .udp).rawValue)",
     ]
+    if settings.format == .sflow { agent = SFlowAgent(settings, agent: from) }
   }
 
   private static func port(_ settings: ExportSettings) -> UInt16 {
-    settings.port ?? (settings.format == .ipfix ? 4739 : 2055)
+    settings.port ?? (settings.format == .sflow ? 6343 : settings.format == .ipfix ? 4739 : 2055)
   }
 
   // MARK: Metering
 
   /// Counts one captured packet. Call in time order.
   public mutating func observe(_ packet: GeneratedPacket) {
+    if agent != nil {
+      guard packet.bytes.count >= 34, packet.bytes.count >= (packet.bytes[12] == 0x86 ? 54 : 34) else { return }
+      let (input, output) = (Self.interface(packet.bytes, 6), Self.interface(packet.bytes, 0))
+      agent!.observe(packet, input: UInt32(input), output: UInt32(output))
+      sendSamples()
+      return
+    }
     advance(to: packet.microsecond)
     counter += 1
     if let distance = settings.sampling, distance > 1, counter % distance != 0 { return }
@@ -285,7 +326,7 @@ public struct FlowExporter: Sendable {
     UInt16(bytes[place + 1] == 3 ? bytes[place + 5] : bytes[place + 1])
   }
 
-  private static func text(_ bytes: [UInt8]) -> String {
+  static func text(_ bytes: [UInt8]) -> String {
     guard bytes.count == 16 else { return bytes.map(String.init).joined(separator: ".") }
     // RFC 5952: the longest run of zero groups shrinks.
     let groups = stride(from: 0, to: 16, by: 2).map { Int(bytes[$0]) << 8 | Int(bytes[$0 + 1]) }
@@ -352,8 +393,12 @@ public struct FlowExporter: Sendable {
 
   /// Exports what is left when the exporter stops.
   public mutating func finish() throws {
-    expire(cache.values.sorted { $0.order < $1.order }, 4)
-    send()
+    agent?.finish()
+    sendSamples()
+    if agent == nil {
+      expire(cache.values.sorted { $0.order < $1.order }, 4)
+      send()
+    }
     if settings.transport == .tcp, settings.container != .messages { try sendSession() }
     var coverage = BehaviourCoverage()
     coverage.note(ExportSettings.coverageName, names)
@@ -362,7 +407,40 @@ public struct FlowExporter: Sendable {
 
   // MARK: Messages
 
-  private static func big<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
+  private mutating func sendSamples() {
+    guard let agent, !agent.ready.isEmpty else { return }
+    self.agent!.ready = []
+    names.formUnion(agent.names)
+    for (time, datagram) in agent.ready {
+      clock = time
+      let lost = isLost()
+      summary.messages += 1
+      summary.lostMessages += lost ? 1 : 0
+      summary.records += datagram.records.count
+      sampled += datagram.records.map { record in
+        var record = record
+        if lost { record.lost = true }
+        return record
+      }
+      if !lost { write(datagram.bytes) }
+    }
+  }
+
+  private mutating func isLost() -> Bool {
+    let rate = UInt64(((settings.lossPercent ?? 0) * 10_000).rounded())
+    let lost = rate > 0 && rng.next() % 1_000_000 < rate
+    if lost { names.insert("sequence.gap") }
+    return lost
+  }
+
+  private mutating func write(_ bytes: [UInt8]) {
+    var frame = [UInt8]()
+    // Messages stay far below the size limit of a packet.
+    try! writer.write(Content(bytes), from: 0, count: bytes.count, seq: 0, ack: 0, flags: [], change: nil, to: &frame)
+    output.append(GeneratedPacket(microsecond: clock, bytes: frame, originalLength: frame.count))
+  }
+
+  static func big<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
     withUnsafeBytes(of: value.bigEndian) { Array($0) }
   }
 
@@ -571,11 +649,10 @@ public struct FlowExporter: Sendable {
     case .ipfix:
       bytes = [0, 10] + Self.big(UInt16(16 + body.count)) + Self.big(seconds) + Self.big(recordCount)
       bytes += Self.big(domain)
+    case .sflow: preconditionFailure("the agent writes these messages")
     }
     bytes += body
-    let rate = UInt64(((settings.lossPercent ?? 0) * 10_000).rounded())
-    let lost = rate > 0 && rng.next() % 1_000_000 < rate
-    if lost { names.insert("sequence.gap") }
+    let lost = isLost()
     messageCount &+= 1
     octetCount += UInt64(bytes.count)
     recordCount &+= UInt32(count)
@@ -597,10 +674,7 @@ public struct FlowExporter: Sendable {
     } else if settings.transport == .tcp {
       session.append((clock, bytes))
     } else {
-      var frame = [UInt8]()
-      // Messages stay far below the size limit of a packet.
-      try! writer.write(Content(bytes), from: 0, count: bytes.count, seq: 0, ack: 0, flags: [], change: nil, to: &frame)
-      output.append(GeneratedPacket(microsecond: clock, bytes: frame, originalLength: frame.count))
+      write(bytes)
     }
     return true
   }

@@ -333,8 +333,47 @@ def compare(truth, folder, has_keys):
     return flows, logs, edited, differences
 
 
+def check_samples(wanted, packets, counters):
+    """Compare sflow.log and sflow_counters.log with what a switch sent, and return the number of records."""
+    # The columns of both logs by the names of the truth. Everything else is in the details.
+    columns = {
+        "packet": {"source": "id.orig_h", "sourcePort": "id.orig_p", "destination": "id.resp_h", "destinationPort": "id.resp_p",
+                   "tos": "tos", "octets": "orig_ip_bytes", "sampling": "sampling"},
+        "counters": {"sourceIndex": "source_index", "interface": "interface", "name": "name", "speed": "speed",
+                     "inOctets": "in_bytes", "outOctets": "out_bytes", "inUnicast": "in_unicast",
+                     "inMulticast": "in_multicast", "inBroadcast": "in_broadcast", "outUnicast": "out_unicast"}}
+    protocols = {"1": "icmp", "6": "tcp", "17": "udp", "58": "icmp"}
+    for kind, rows in (("packet", packets), ("counters", counters)):
+        items = [item["fields"] for item in wanted if item["kind"] == kind]
+        if len(items) != len(rows):
+            return f"{len(rows)} {kind} instead of {len(items)}"
+        for fields, row in zip(items, rows):
+            fields, details = dict(fields), {name: ",".join(values) for name, values in row.get("details", {}).items()}
+            expected = {column: fields.pop(name, None) for name, column in columns[kind].items()}
+            if kind == "packet":
+                expected["proto"] = protocols[fields.pop("protocol")]
+                expected["orig_pkts"] = "1"
+                flags = int(fields.pop("tcpFlags", "0"))
+                expected["orig_flags"] = "".join(letter for bit, letter in enumerate("FSRPAUEC") if flags >> bit & 1) or None
+                for name in ("input", "output"):
+                    number, seen = fields.pop(name, None), row.get(name)
+                    # The name of an interface comes with its first counters.
+                    if seen not in (number, number and f"eth{int(number) - 1}"):
+                        return f"{name} is {seen}, expected {number}"
+            else:
+                expected["source_type"] = ("interface", "vlan", "entity")[int(fields.pop("sourceType"))]
+            for name, value in expected.items():
+                seen = row.get(name)
+                if (None if seen in (None, "") else str(seen)) != value:
+                    return f"{name} is {seen}, expected {value}"
+            for name, value in fields.items():
+                if details.get(name) != value:
+                    return f"{name} is {details.get(name)}, expected {value}"
+    return len(packets) + len(counters)
+
+
 def check_exports(options, path, folder):
-    """Compare netflow.log with what a router or probe sent, and return the number of records."""
+    """Compare netflow.log or the logs of sFlow with what a device sent, and return the number of records."""
     settings = json.loads(path.read_text())
     capture, truth = folder / f"{path.stem}.pcap", folder / f"{path.stem}.jsonl"
     subprocess.run(
@@ -349,6 +388,8 @@ def check_exports(options, path, folder):
 
     reasons = (None, "idle", "active", "end", "forced", "resources")
     wanted = [item for item in read(truth) if not item.get("lost") and not item.get("unread")]
+    if settings["format"] == "sflow":
+        return check_samples(wanted, read(logs / "sflow.log"), read(logs / "sflow_counters.log"))
     found = read(logs / "netflow.log")
     if len(wanted) != len(found):
         return f"{len(found)} records instead of {len(wanted)}"

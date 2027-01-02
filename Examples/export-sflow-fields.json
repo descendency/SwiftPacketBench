@@ -1,0 +1,9 @@
+{
+  "format": "sflow",
+  "exporter": "2001:db8:3::1",
+  "collector": "2001:db8:3::2",
+  "sampling": 5,
+  "headerBytes": 0,
+  "expandedSamples": true,
+  "lossPercent": 5
+}

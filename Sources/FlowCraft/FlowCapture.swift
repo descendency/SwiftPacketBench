@@ -62,6 +62,10 @@ public enum FlowCapture {
       for record in exporter!.exported where records != nil {
         try records?.append(Array(encoder.encode(record)) + [10])
       }
+      for record in exporter!.sampled where records != nil {
+        try records?.append(Array(encoder.encode(record)) + [10])
+      }
+      exporter!.sampled.removeAll(keepingCapacity: true)
       exporter!.output.removeAll(keepingCapacity: true)
       exporter!.exported.removeAll(keepingCapacity: true)
     }

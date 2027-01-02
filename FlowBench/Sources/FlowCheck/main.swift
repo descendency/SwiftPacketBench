@@ -13,7 +13,7 @@ let usage = """
   Runs generated flows through SwiftFlow and compares every flow and transaction record.
   The first form needs no capture file. --workers defaults to 0,4 where 0 is the serial engine.
   With --secrets, SwiftFlow gets the key log and must report what is inside encrypted connections.
-  With --exporter, it reads the NetFlow or IPFIX messages of that exporter and compares every flow record.
+  With --exporter, it reads the NetFlow, IPFIX or sFlow messages of that exporter and compares every record.
   With --live, it sends the packets on one network interface and captures them on another that is connected to it.
   At speed 1 it compares every record. At any other speed, or 0 for the highest, it measures what gets lost.
   With --coverage, the report shows which of the generated behaviours the records tell.
