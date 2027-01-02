@@ -23,13 +23,13 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `dns` | 94 | 86 (91.5%) | TSIG and its two errors, DSO and its error, STATUS, APL, HIP |
 | `dns-tcp` | 96 | 88 (91.7%) | The same as `dns` |
 | `tls` | 117 | 107 (91.5%) | Anonymous and SRP exchanges, X448, DEFLATE, maximum fragment length, heartbeat, delegated credentials, raw public keys, accepted Encrypted ClientHello, `record_overflow` |
-| `ssh` | 95 | 88 (92.6%) | zlib compression, security keys, GSSAPI key exchange and login, `UNIMPLEMENTED`, `xon-xoff`, tunnel channels |
-| `smtp` | 87 | 84 (96.6%) | Implicit TLS, GSSAPI, S/MIME encryption |
-| `imap` | 102 | 98 (96.1%) | The same as `smtp`, and `COMPRESS` |
-| `pop3` | 58 | 55 (94.8%) | The same as `smtp` |
+| `ssh` | 98 | 91 (92.9%) | zlib compression, security keys, GSSAPI key exchange and login, `UNIMPLEMENTED`, `xon-xoff`, tunnel channels |
+| `smtp` | 89 | 86 (96.6%) | Implicit TLS, GSSAPI, S/MIME encryption |
+| `imap` | 104 | 100 (96.2%) | The same as `smtp`, and `COMPRESS` |
+| `pop3` | 60 | 57 (95.0%) | The same as `smtp` |
 | `ftp` | 111 | 102 (91.9%) | Implicit TLS, EBCDIC, record structure, block and compressed modes, `CCC`, codes 110, 232 and 551 |
-| `smb` | 128 | 117 (91.4%) | RDMA and QUIC transport contexts, multichannel, encrypted shares, compression, printers, trim, lease breaks, named streams, quotas |
-| `ldap` | 113 | 104 (92.0%) | Transactions, absolute filters, implicit TLS, `Cancel`, `Refresh`, virtual lists, persistent search, password policy, LDAP over UDP |
+| `smb` | 136 | 125 (91.9%) | RDMA and QUIC transport contexts, multichannel, encrypted shares, compression, printers, trim, lease breaks, named streams, quotas |
+| `ldap` | 121 | 112 (92.6%) | Transactions, absolute filters, implicit TLS, `Cancel`, `Refresh`, virtual lists, persistent search, password policy, LDAP over UDP |
 | `kerberos` | 57 | 54 (94.7%) | Ticket validation, FAST errors, SPAKE |
 | `kerberos-udp` | 56 | 53 (94.6%) | The same as `kerberos` |
 | `tacacs` | 37 | 35 (94.6%) | `SENDAUTH`, TACACS+ over TLS |
@@ -38,7 +38,7 @@ A protocol model lists every behaviour that its specifications define, with the 
 | `redis` | 227 | 220 (96.9%) | Streamed values, replication, modules for JSON, search and time series, TLS |
 | `mysql` | 118 | 110 (93.2%) | `sha256_password`, several login factors, Zstandard, GTID dumps, `CLONE`, packets above 16 MiB, format and row events |
 | `postgres` | 146 | 142 (97.3%) | Channel binding, GSSAPI, SSPI |
-| `quic` | 203 | 194 (95.6%) | `TRACE`, ECN counts, retransmission after loss, address changes, four close codes |
+| `quic` | 204 | 196 (96.1%) | `TRACE`, ECN counts, retransmission after loss, the preferred address of a server, four close codes |
 | `ntp` | 94 | 89 (94.7%) | Broadcast and interleaved modes, Autokey, the TLS connection of NTS, messages to traps |
 | `syslog` | 60 | 59 (98.3%) | Signed messages |
 | `syslog-tcp` | 63 | 61 (96.8%) | Signed messages, TLS |
@@ -53,7 +53,7 @@ HTTP covers nine methods, all current status codes in RFC 9110, six others, mess
 
 TLS covers SSL 3.0 through TLS 1.3 with full and resumed handshakes, early data, client certificates, key updates, renegotiation and alerts. SSH covers version exchange, key exchange and rekeying, logins, shells, commands, file transfer, forwarding and disconnects. Each case is one whole connection.
 
-The mail models cover logins, STARTTLS, message transfer, mailbox commands and refusals. They carry 13 kinds of MIME message, from plain text to signed mail and delivery reports. Digests in logins and DKIM signatures prove nothing, but the DKIM body hash is right.
+The mail models cover logins, STARTTLS, message transfer, mailbox commands and refusals. They carry 15 kinds of MIME message, from plain text to signed mail, delivery reports, mail with five kinds of file, and mail with more than 4 MiB. Digests in logins and DKIM signatures prove nothing, but the DKIM body hash is right.
 
 FTP opens a second connection for each transfer, from the client in passive mode and from server port 20 in active mode. The data connections have `"protocol": "ftp-data"` in the truth file. The last reply on the control connection waits for the data. Protected sessions encrypt both.
 
@@ -73,15 +73,15 @@ DNSSEC and TLSA records have valid layouts, but their keys and signatures prove 
 
 ### Encrypted connections
 
-TLS, SSH and QUIC connections use real key schedules and encryption with AES-GCM, and TLS and QUIC also with ChaCha20-Poly1305. A decryptor that has the secrets can open them. Three parts are not real:
+TLS, SSH and QUIC connections use real key schedules and encryption with AES-GCM, and TLS and QUIC also with ChaCha20-Poly1305. TLS also uses AES-CBC, AES-CCM, Triple DES and RC4, and SSL 3.0 to TLS 1.1. A decryptor that has the secrets can open them. Three parts are not real:
 
 - Signatures and shared secrets are random bytes with a valid layout. A client that verifies signatures would reject these connections.
-- CBC, 3DES, RC4 and CCM suites in TLS, and every SSH cipher except AES-GCM, carry random bytes of the exact length. The behaviour list claims nothing that would be hidden inside them.
+- Every SSH cipher except AES-GCM carries random bytes of the exact length. The behaviour list claims nothing that would be hidden inside them.
 - Certificates parse as X.509 but chain to no trusted authority.
 
-SMB logins compute real NTLM proofs and session keys. Signatures use HMAC-SHA256, AES-CMAC or AES-GMAC, and encrypted sessions use AES-CCM or AES-GCM. TACACS+ bodies are hidden with the shared secret. Kerberos tickets and sealed LDAP sessions carry random bytes, since only the key holders could read them.
+SMB logins compute real NTLM proofs and session keys. Signatures use HMAC-SHA256, AES-CMAC or AES-GMAC, and encrypted sessions use AES-CCM or AES-GCM. TACACS+ bodies are hidden with the shared secret. LDAP sessions that Kerberos or NTLM seals are encrypted for real, with a ticket that the key of the server opens. The tickets of the `kerberos` models are random bytes.
 
-The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key, and `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`, SIP `SIP_PASSWORD`, and NTP `NTP_KEY` for signed messages and `NTS_KEYS` with the unique identifier and both keys. Collect the TLS secrets into one file with
+The secrets of each connection are in `keyLog` in its truth record, in the format that Wireshark reads for TLS, QUIC and SSH. SMB adds `SMB_SESSION` with the session ID and key. LDAP adds `KERBEROS_KEY` with the encryption type and key of the server, or `NTLM_HASH` with the password hash. There is also `NTLM_KEY` with the server challenge and response key. TACACS+ adds `TACACS_SECRET`, SIP `SIP_PASSWORD`, and NTP `NTP_KEY` for signed messages and `NTS_KEYS` with the unique identifier and both keys. Collect the TLS secrets into one file with
 
 ```sh
 jq -r 'select(.protocol | IN("tls", "h2", "quic")) | .keyLog[]?' flows.jsonl > keys.txt
@@ -189,7 +189,7 @@ Paths have limits:
 
 ## Flow records
 
-An exporter can watch the generated packets like a router or probe, and send NetFlow 5, NetFlow 9 or IPFIX to a collector.
+An exporter can watch the generated packets like a router or probe, and send NetFlow 5, NetFlow 9, IPFIX or sFlow to a collector.
 
 ```sh
 "$bench" flows --profile Examples/flows-office.json --count 5000 --exporter Examples/export-ipfix.json \
@@ -200,21 +200,27 @@ An exporter can watch the generated packets like a router or probe, and send Net
 
 | Field | Meaning |
 | --- | --- |
-| `format` | `netflow5`, `netflow9` or `ipfix` |
+| `format` | `netflow5`, `netflow9`, `ipfix` or `sflow` |
 | `transport`, `container` | `udp` or `tcp`, and `messages` for an IPFIX file instead of packets |
 | `exporter`, `collector`, `port`, `domain` | Addresses, port and the exporter's number for itself |
 | `activeSeconds`, `idleSeconds`, `closeSeconds` | When a record ends: 60 seconds after its start, 15 after its last packet, or 1 after FIN or RST |
 | `cacheFlows` | Flows that fit in memory. The one that has been quiet for longest leaves early |
-| `sampling` | Count only every packet with this distance |
+| `sampling` | Count only every packet with this distance. For sFlow the distance is random, with this mean |
 | `bidirectional` | One record for both directions |
 | `applicationNames`, `shortCounters` | Fields of variable length, and counters of four bytes |
 | `optionRecords` | Records about sampling, interfaces and the exporter |
 | `templateSeconds`, `firstTemplateSeconds` | How often templates are repeated, and how late the first ones are |
 | `lossPercent` | Messages that never arrive |
+| `headerBytes`, `packetFields` | sFlow: how much of each sampled packet is sent, and whether the switch also sends the fields that it read |
+| `extendedRecords` | sFlow: VLANs, routes, AS numbers and users of a packet, and more kinds of counters |
+| `expandedSamples` | sFlow: longer numbers for sources and interfaces |
+| `counterSeconds` | sFlow: how often the counters are sent |
 
 The exporter checks its timeouts once per second. A record ends with FIN once both directions have closed, or with FIN in its own direction if it has only one. Later fragments have no ports, so they form records with port 0. Octets count from the IP header on.
 
-The list has 40 behaviours of flow export, and the five examples generate 30 (75.0%). Not generated are sFlow, SCTP, TLS, changed templates, structured lists, type information, anonymized records, random and hash sampling, and mediators. Over TCP all messages stay in memory until the end.
+An sFlow switch keeps no flows. It sends sampled packets and the counters of its interfaces. A line of its truth file has the `kind` `packet` or `counters`, the time of the message, and `fields` with the names of IPFIX where there is one.
+
+The list has 65 behaviours of flow export, and the seven examples generate 50 (76.9%). Not generated are SCTP, TLS, changed templates, structured lists, type information, anonymized records, hash sampling and mediators, and in sFlow discarded packets, MPLS, NAT, token ring and 100VG counters. Over TCP all messages stay in memory until the end.
 
 ## Scripted connections
 
@@ -341,17 +347,19 @@ Detection misses `port.knocking`, and takes `harmless.update-check` for a beacon
 
 Each line of the truth file is one flow: addresses, ports, packets and bytes in each direction, first and last time, ending, transactions and behaviours. A TLS or SSH transaction has `fields` with the values that a log should show, such as version, cipher, server name, JA3, certificate names and HASSH. In TLS 1.3 the certificate and chosen application protocol are encrypted, so they are left out. A mail transaction hides credentials as `***` and ends once the session turns to TLS. An FTP transfer has its first reply in the field `preliminary` and its last reply in `response`. `clientAfterClose` and `serverAfterClose` count packets after the second FIN or first RST, which some monitors leave out. `laterFragments` counts packets that only continue a fragmented one, because monitors that join fragments do not count them. A message without an answer, such as a syslog line or a BGP route, is a transaction with the outcome `ok` and no response. A flow with edits has `edited` set, because only you can say what a monitor should make of the fault.
 
-A transaction can have `details`, the facts beyond its main fields that a monitor should report. Files are in `sent_file` and `received_file` as SHA-256, size and name, mail messages in `message_file`, and attachments in `attachments` if the message has at most 4 MiB.
+A transaction can have `details`, the facts beyond its main fields that a monitor should report. Files are in `sent_file` and `received_file` as SHA-256, size and name, mail messages in `message_file`, and attachments in `attachments`. If a part of a file was never moved, `-` stands for the hash, and `seen/total` for the size.
 
-Each record says twice what an encrypted connection should show: without secrets, and in `decrypted` with them. For SSH, `decrypted` has the logins, channels, forwarded ports and files. For SMB it has the sealed calls. Sealed LDAP stays closed, because monitors have no way to take its keys.
+A QUIC client can take another port, or a router can give it one. `moved` then has the new port, times and totals, because a monitor sees a second flow. A client that also changes its connection ID can only be linked with the secrets.
+
+Each record says twice what an encrypted connection should show: without secrets, and in `decrypted` with them. For SSH, `decrypted` has the logins, channels, forwarded ports and files. For SMB it has the sealed calls, and for LDAP the sealed messages.
 
 ## Check the output
 
-[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
+[CheckFlows.py](Tools/CheckFlows.py) recomputes checksums, TCP numbering and totals. It parses HTTP with `h11` and DNS with `dnspython`. [FlowTCP.py](Tools/FlowTCP.py) follows lossy connections. It counts repeated, late and missing bytes, rejects an acknowledgment of bytes that nobody sent, and requires evidence for each claimed TCP behaviour. [FlowSecrets.py](Tools/FlowSecrets.py) derives the TLS and SSH keys again with `cryptography`, decrypts the connections and checks the Finished values. [FlowLines.py](Tools/FlowLines.py) reads mail and FTP, parses messages with Python's `email` package and matches every FTP transfer with its data connection. [FlowDirectory.py](Tools/FlowDirectory.py) reads SMB, LDAP, Kerberos and TACACS+, checks every signature and login proof, decrypts sealed sessions, those of LDAP with [FlowKerberos.py](Tools/FlowKerberos.py), and lets Scapy read the messages that it knows. [FlowDatabase.py](Tools/FlowDatabase.py) reads Redis, MySQL and PostgreSQL, checks each login proof, and compares its reading with `hiredis` and `PyMySQL`. [FlowDevices.py](Tools/FlowDevices.py) reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP, checks codes and digests, and compares its reading with Scapy and `aiocoap`. [FlowWeb.py](Tools/FlowWeb.py) reads HTTP/2 with `hyperframe` and `hpack`. [FlowQUIC.py](Tools/FlowQUIC.py) decrypts every QUIC packet, decodes header fields with `pylsqpack`, and checks that each error code follows from a visible mistake where the RFC requires one. The script requires every claimed behaviour to be visible in the bytes. It then damages the capture, the claims and the secrets to prove that it notices.
 
 [FlowLinks.py](Tools/FlowLinks.py) reads what lies between flows. Each looked-up connection must go to an address from the answer, start after it and use the same name. The shares of links, roles and services must agree with the profile within the range of chance.
 
-[FlowExport.py](Tools/FlowExport.py) meters the capture again, decodes every flow message, and compares both with the expected records. The package `netflow` reads the same messages as a second opinion, except for those with fields of variable length.
+[FlowExport.py](Tools/FlowExport.py) meters the capture again, decodes every flow message, and compares both with the expected records. The package `netflow` reads the same messages as a second opinion, except for those with fields of variable length. [FlowSamples.py](Tools/FlowSamples.py) does the same for sFlow, where [sflowtool](https://github.com/sflow/sflowtool) gives the second opinion if it is installed.
 
 ```sh
 python3 -m venv /tmp/spb-check
@@ -374,11 +382,11 @@ check="$(swift build --package-path FlowBench -c release --show-bin-path)/flow-c
 
 SwiftFlow ends a flow after 60 quiet seconds, so keep pauses below that for this comparison. The check joins IP fragments first, as SwiftBeat does.
 
-The comparison needs SwiftFlow 0.18. The check knows the secret of the TACACS+ servers, because without it the sessions stay encrypted. There are no known gaps. More options:
+The comparison needs SwiftFlow 0.19. The check knows the secret of the TACACS+ servers, because without it the sessions stay encrypted. There are no known gaps. More options:
 
 - `--secrets` gives SwiftFlow the secrets of every connection, and expects the records of what is inside.
-- `--coverage` reports the share of the generated behaviours that SwiftFlow's records show. With 8,000 flows, seed 1 and the secrets, it is all 2,790 that a monitor should report. Another 210 are left out, each with its reason: 109 are only a way to encode the same value, 98 only an order of messages, and 3 only say how a key was made.
-- `--exporter FILE export.pcap export.jsonl` compares the flow records that SwiftFlow reads from NetFlow and IPFIX with those that were sent. The five examples match, with the serial engine and with four workers.
+- `--coverage` reports the share of the generated behaviours that SwiftFlow's records show. With 8,000 flows, seed 1 and the secrets, it is all 2,808 that a monitor should report. Another 218 are left out, each with its reason: 109 are only a way to encode the same value, 106 only an order of messages, and 3 only say how a key was made.
+- `--exporter FILE export.pcap export.jsonl` compares the flow records that SwiftFlow reads from NetFlow and IPFIX, and the samples and counters of sFlow, with those that were sent. The seven examples match, with the serial engine and with four workers.
 - `--live SEND,RECEIVE` sends the traffic over a real link. See below.
 
 ### Live capture
@@ -423,13 +431,13 @@ On an Apple silicon Mac, one process generated 200,313 office flows (22,572,415 
 - `smtp.log`, `imap.log`, `pop3.log`, `ftp.log`, `smb.log`, `kerberos.log`, `ldap.log`, `mysql.log`, `postgresql.log` and `redis.log`
 - `sip.log`, `dhcp.log`, `ntp.log`, `syslog.log`, `bgp.log`, `modbus.log`, `coap.log` and `tacacs.log`
 
-In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is compared with the expected files of mail, FTP, SMB and SFTP, and with EVE. Each profile runs a second time with `--key-log`, and then also has `websocket.log`, `ftp_data.log` and the logs of SSH contents. `netflow.log` is compared with the records of each exporter example.
+In `weird.log`, each gap must belong to a connection that lost bytes, and valid traffic must have no other entry. The EVE file must have the same records as the logs. `files.log` is compared with the expected files of mail, FTP, SMB and SFTP, and with EVE. Each profile runs a second time with `--key-log`, and then also has `websocket.log`, `ftp_data.log` and the logs of SSH contents. `netflow.log`, `sflow.log` and `sflow_counters.log` are compared with the records of each exporter example.
 
 ```sh
 python3 -B Tools/CheckSwiftBeat.py "$bench" path/to/swiftbeat
 ```
 
-The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.43. With that, all records of about 40,000 flows match for each of three seeds, with and without keys, and there are no known gaps. The column `details` is only compared in SwiftFlow.
+The script groups the differences by kind and fails if there are any. It needs SwiftBeat 0.44. With that, all records of about 40,000 flows match for each of three seeds, with and without keys, and there are no known gaps. The column `details` is only compared in SwiftFlow.
 
 ## Limits
 
@@ -449,7 +457,7 @@ swift-packet-bench coverage flows.pcap flows.jsonl
 
 The command decodes every flow and compares what SwiftPacket's typed values show with the truth record. It opens TLS and other encryption with the keys in the truth record. A behaviour counts as typed only if every flow that has it shows it. The command lists each difference. Behaviours that are not about decoding, such as retries, do not count, and `NotDecoding.swift` names them.
 
-With 8,000 flows and seed 1, SwiftPacket decodes all 2,930 behaviours. Before phase 34 it was 43.4%, judged by reading the parsers. After phases 34 to 37 it was 54.0%, 73.0%, 81.8% and 93.5%. Seeds 7 and 8 also give 100%. The figure says that SwiftPacket reads what this generator writes, not that it reads everything a protocol allows. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
+With 8,000 flows and seed 1, SwiftPacket decodes all 2,957 behaviours. Before phase 34 it was 43.4%, judged by reading the parsers. After phases 34 to 37 it was 54.0%, 73.0%, 81.8% and 93.5%. Seeds 7 and 8 also give 100%. The figure says that SwiftPacket reads what this generator writes, not that it reads everything a protocol allows. The command looks at one flow at a time, needs classic PCAP or PCAPNG with a complete truth file, and does not undo packet loss beyond sorting and repeated bytes.
 
 ## Decoder speed
 
@@ -494,3 +502,9 @@ It reads the capture, sorts the TCP streams and opens the TLS below other protoc
 | 47 | NetFlow and IPFIX as flow records in SwiftFlow | Done |
 | 48 | Remaining gaps, such as DHCP across parallel workers | Done |
 | 49 | Live capture, and measurements on Linux | Done |
+| 50 | SSL 3.0 to TLS 1.1, and the suites of TLS 1.2 with CBC, CCM, Triple DES and RC4 | Done |
+| 51 | QUIC connections that move to another port | Done |
+| 52 | LDAP that Kerberos or NTLM seals | Done |
+| 53 | Files of SMB and SFTP that are moved in part, out of order or more than once | Done |
+| 54 | Attachments in mail of any size | Done |
+| 55 | sFlow samples and counters | Done |
