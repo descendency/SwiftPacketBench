@@ -505,6 +505,21 @@ enum CoverageRules {
       "session.broadcast": .test { $0.texts(.field(.dnp3Outstation)).contains { Int($0)! >= 0xfffd } },
       "session.several-stations": .test { Set($0.texts(.field(.dnp3Outstation)).filter { Int($0)! < 0xfffd }).count > 1 },
     ],
+    "rdp": [
+      "request.cookie": any(.rdpCookie), "request.old-client": .record { $1.type == "rdp" && $1.query != nil && $1.details["offer"].isEmpty },
+      "security": field(.rdpSecurity),
+      "failure": response(), "result": response(), "credssp": response(), "session.unanswered": status(.unanswered),
+      "client.minimal": .record { $1.buffers[.rdpClientName] != nil && $1.details["color-depth"].isEmpty },
+      "client.monitors": .test { $0.has(detail: "monitors") }, "client.redirected-session": .test { $0.has(detail: "session") },
+      "client.product-id": .test { $0.has(detail: "product-id") }, "method": field(.rdpEncryption), "level": field(.rdpEncryption),
+      "login.shell": .test { $0.has(detail: "shell") }, "session.tls": .test { $0.records.contains { $0.type == "tls" } },
+      "session.credssp": .test { $0.has(detail: "auth") }, "session": .left(.sequence),
+    ],
+    "rdpeudp": [
+      "handshake.repeated": .left(.sequence), "handshake.unanswered": status(.unanswered), "data": .left(.encoding),
+      "handshake.cookie-hash": .left(.encoding), "handshake.smaller-datagrams": .left(.encoding),
+      "handshake.downgrade": .record { $1.status == .ok && $1.details["client-version"] != $1.details["server-version"] },
+    ],
     "coap": [
       "method": request(), "code": response(), "option.Uri-Host": any(.coapHost), "token": .left(.encoding),
       "message": .left(.sequence), "message.unanswered": status(.unanswered), "message.ping": request(["ping": "PING"]),

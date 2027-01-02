@@ -256,7 +256,7 @@ struct DecodeCoverage {
 
   static let measured = [
     devices, infrastructure, databases, services, directories, security, web, mail, calls, text,
-    access, contents, messaging,
+    access, contents, messaging, desktops,
   ].reduce(into: [:]) { $0.merge($1) { $1 } }
 
   /// Everything that `next` finds in a stream, up to what it cannot read.

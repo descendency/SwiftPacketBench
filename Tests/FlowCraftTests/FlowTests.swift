@@ -186,6 +186,8 @@ private func script(
       "attribute.BGPsec_PATH", "attribute.ATTR_SET", "capability.bgpsec", "family.l2vpn-vpls",
       "family.ipv4-sr-policy", "session.tcp-md5", "session.tcp-ao",
     ])
+  #expect(missing["rdp"] == ["security.RDSTLS", "security.RDSAAD", "auth.Kerberos"])
+  #expect(missing["rdpeudp"] == ["session.tls", "session.dtls"])
   #expect(missing["modbus"] == ["session.tls"])
   let dataSets = ["object.85:1", "object.86:1", "object.87:1", "object.88:1"]
   #expect(missing["dnp3"] == dataSets + ["session.tls"])

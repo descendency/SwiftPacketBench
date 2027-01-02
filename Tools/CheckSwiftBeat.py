@@ -33,7 +33,7 @@ COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
     name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "dnp3", "bgp", "tacacs", "websocket", "sftp")} | {
-    name: name for name in ("radius", "snmp", "ntlm", "mqtt", "rfb", "irc", "xmpp")} | {"irc-dcc-data": "irc_dcc_data"} | {
+    name: name for name in ("radius", "snmp", "ntlm", "mqtt", "rfb", "irc", "xmpp", "rdp", "rdpeudp")} | {"irc-dcc-data": "irc_dcc_data"} | {
     f"{first}-{second}": f"{first}_{second}"
     for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
@@ -139,8 +139,8 @@ def check_connection(flow, records, has_keys, row, differences):
         return
     # Every protocol names a service, such as SMTP and then TLS after STARTTLS.
     names = ["ssl" if item["kind"] == "tls" else "ssh" if item["kind"].startswith("ssh-") else item["kind"]
-             for item in records]
-    # TLS comes first, unless the protocol began without it.
+             for item in records if item["kind"] not in ("rdp", "rdpeudp") or item["outcome"] != "unanswered"]
+    # RDP needs an answer to be a service. TLS comes first, unless the protocol began without it.
     if "ssl" in names and names[0] in ("http2", "http"):
         names.insert(0, "ssl")
     # A database that switches to TLS at once has no record of its own without keys.
@@ -254,6 +254,8 @@ def expected_rows(flow, records):
                 rows["x509"].append({f"certificate.{name}": values[name] for name in ("subject", "issuer")})
             rows[kind].append({name: values.get(name) for name in LOGGED[kind]} if values else {})
         elif kind in COMMANDS:
+            if kind == "rdp" and values.pop("certificate", None):
+                rows["x509"].append({f"certificate.{name}": values.pop(name) for name in ("subject", "issuer")})
             row = {name: item.get(name) for name in ("request", "response", "outcome")}
             rows[COMMANDS[kind]].append(row | {name: values[name] for name in values if name != "preliminary"})
     return rows

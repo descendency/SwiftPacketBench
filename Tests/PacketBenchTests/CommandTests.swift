@@ -252,7 +252,7 @@ func archiveReplay(mode: String) async throws {
 
   let records = try DecodeCoverage.records(truth)
   let report = try DecodeCoverage.report(CaptureFileReader(contentsOf: capture), records)
-  #expect(report.rows.count == 42)
+  #expect(report.rows.count == 44)
   for row in report.rows { #expect(row.differences.isEmpty, "\(row.name)") }
   // SwiftPacket decodes all that the generator writes.
   for row in report.rows {

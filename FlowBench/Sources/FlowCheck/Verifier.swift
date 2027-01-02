@@ -340,6 +340,10 @@ final class Verifier: @unchecked Sendable {
     "xmpp": ["from": .xmppFrom, "to": .xmppTo],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
     "dnp3": ["function": .dnp3Function, "master": .dnp3Master, "outstation": .dnp3Outstation],
+    "rdp": [
+      "cookie": .rdpCookie, "security": .rdpSecurity, "client_name": .rdpClientName, "client_build": .rdpClientBuild,
+      "encryption": .rdpEncryption, "user": .rdpUser,
+    ],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
     "radius": [
       "user": .radiusUser, "station": .radiusStation, "framed_addr": .radiusAddress, "tunnel_client": .radiusTunnel,

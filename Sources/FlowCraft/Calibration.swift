@@ -215,11 +215,13 @@ public struct Calibration {
     "radius": (nil, "radius"), "snmp": (nil, "snmp"), "gssapi,ntlm,smb": ("smb", nil), "ntlm,ldap_tcp": ("ldap", nil),
     "dnp3_tcp": ("dnp3", nil), "dnp3_udp": (nil, "dnp3-udp"),
     "mqtt": ("mqtt", nil), "rfb": ("rfb", nil), "irc": ("irc", nil), "xmpp": ("xmpp", nil),
+    "rdp": ("rdp", nil), "rdpeudp": (nil, "rdpeudp"),
   ]
   private static let ports: [UInt16: (tcp: String?, udp: String?)] = [
     21: ("ftp", nil), 22: ("ssh", nil), 25: ("smtp", nil), 53: ("dns-tcp", "dns"), 80: ("http", nil),
     88: ("kerberos", "kerberos-udp"), 110: ("pop3", nil), 123: (nil, "ntp"), 143: ("imap", nil),
     179: ("bgp", nil), 389: ("ldap", nil), 443: ("tls", "quic"), 445: ("smb", nil), 514: ("syslog-tcp", "syslog"),
+    3389: ("rdp", "rdpeudp"),
     3306: ("mysql", nil), 5060: ("sip-tcp", "sip"), 5432: ("postgres", nil), 5683: (nil, "coap"),
     161: (nil, "snmp"), 162: (nil, "snmp-trap"), 1812: (nil, "radius"), 1813: (nil, "radius-accounting"),
     6379: ("redis", nil), 8080: ("http", nil), 8443: ("tls", nil),

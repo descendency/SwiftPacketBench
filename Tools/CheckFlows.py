@@ -17,6 +17,7 @@ FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP. FlowIndustrial.py reads DNP3.
 FlowAccess.py reads RADIUS, SNMP and NTLM logins.
 FlowMessaging.py reads MQTT, RFB, IRC with its files, and XMPP.
+FlowRDP.py reads RDP over TCP and UDP.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -52,6 +53,7 @@ import FlowIndustrial
 import FlowLines
 import FlowMessaging
 import FlowQUIC
+import FlowRDP
 import FlowSecrets
 import FlowTCP
 import FlowContents
@@ -677,6 +679,9 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in ("redis", "mysql", "postgres") and (client or server):
         kind = truth["protocol"]
         seen, found = FlowDatabase.check_database(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("rdp", "rdpeudp") and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRDP.check_desktop(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") in FlowDevices.READERS and (
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]

@@ -32,6 +32,8 @@ enum NotDecoding {
     "pop3": ["mailbox", "message", "quit", "session"],
     "quic": ["handshake.unanswered", "loss", "close.idle"],
     "radius": ["exchange"],
+    "rdp": ["session"],
+    "rdpeudp": ["handshake", "data"],
     "redis": ["session"],
     "rfb": ["encoding", "message", "session"],
     "sip": ["call", "transaction"],
