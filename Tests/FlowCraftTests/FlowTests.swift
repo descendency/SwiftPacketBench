@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 27330)
-  #expect(hash == 2_891_788_510_934_746_912)
+  #expect(result.packets.count == 4962)
+  #expect(hash == 16_177_493_773_479_140_930)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -186,6 +186,8 @@ private func script(
       "attribute.BGPsec_PATH", "attribute.ATTR_SET", "capability.bgpsec", "family.l2vpn-vpls",
       "family.ipv4-sr-policy", "session.tcp-md5", "session.tcp-ao",
     ])
+  #expect(missing["rdp"] == ["security.RDSTLS", "security.RDSAAD", "auth.Kerberos"])
+  #expect(missing["rdpeudp"] == ["session.tls", "session.dtls"])
   #expect(missing["modbus"] == ["session.tls"])
   #expect(
     missing["coap"].map { Set($0) } == [

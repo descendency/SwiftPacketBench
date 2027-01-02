@@ -25,6 +25,8 @@ enum NotDecoding {
     "ntp": ["poll"],
     "pop3": ["mailbox", "message", "quit", "session"],
     "quic": ["handshake.unanswered", "loss", "close.idle"],
+    "rdp": ["session"],
+    "rdpeudp": ["handshake", "data"],
     "redis": ["session"],
     "sip": ["call", "transaction"],
     "smb": ["session"],

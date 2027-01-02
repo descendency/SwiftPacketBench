@@ -405,6 +405,25 @@ struct DecoderBenchmark {
           }
         }
       },
+      "rdp": Decoder { _ in
+        { tally in
+          var reader = DecodeCoverage.DesktopReader()
+          return { bytes, fromServer in
+            guard let (message, step) = reader.next(bytes, fromServer) else { return .incomplete }
+            tally.messages += 1
+            if case .rdp(.data(_, true, let data)) = message { keep(RDPClientInfo(data)) }
+            return step
+          }
+        }
+      },
+      "rdpeudp": Decoder(input: .datagrams) { _ in
+        { tally in
+          { bytes, _ in
+            if RDPEUDPHandshake(bytes) != nil { tally.messages += 1 }
+            return .took(bytes.count)
+          }
+        }
+      },
       "quic": Decoder(input: .datagrams) { record in
         let keys = SSLKeyLog.parse(keyLog(record))
         return { tally in

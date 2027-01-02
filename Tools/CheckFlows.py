@@ -14,6 +14,7 @@ FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and 
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
 FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowRDP.py reads RDP over TCP and UDP.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -45,6 +46,7 @@ import FlowDevices
 import FlowDirectory
 import FlowLines
 import FlowQUIC
+import FlowRDP
 import FlowSecrets
 import FlowTCP
 import FlowWeb
@@ -661,6 +663,9 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in ("redis", "mysql", "postgres") and (client or server):
         kind = truth["protocol"]
         seen, found = FlowDatabase.check_database(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("rdp", "rdpeudp") and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRDP.check_desktop(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") in FlowDevices.READERS and (
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]

@@ -323,6 +323,10 @@ final class Verifier: @unchecked Sendable {
     ],
     "coap": ["host": .coapHost, "content_format": .coapContentFormat],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
+    "rdp": [
+      "cookie": .rdpCookie, "security": .rdpSecurity, "client_name": .rdpClientName, "client_build": .rdpClientBuild,
+      "encryption": .rdpEncryption, "user": .rdpUser,
+    ],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
     "tacacs": [
       "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
