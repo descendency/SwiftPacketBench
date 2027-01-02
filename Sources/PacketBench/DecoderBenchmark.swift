@@ -222,7 +222,7 @@ struct DecoderBenchmark {
   }
 
   /// A decoder that keeps incomplete messages itself. `receive` also tells if TLS begins.
-  private static func connection<C>(
+  static func connection<C>(
     _ make: @escaping @Sendable (ExpectedFlow) -> C,
     _ receive: @escaping @Sendable (inout C, Data, Bool) -> (messages: Int, startsTLS: Bool)
   ) -> Decoder {
@@ -240,13 +240,32 @@ struct DecoderBenchmark {
   }
 
   /// A decoder without a state, which returns the size of the message at the start of the bytes.
-  private static func message(_ parse: @escaping @Sendable (Data, Bool) -> Int?) -> Decoder {
+  static func message(_ parse: @escaping @Sendable (Data, Bool) -> Int?) -> Decoder {
     Decoder { _ in
       { tally in
         { bytes, fromServer in
           guard !bytes.isEmpty, let count = parse(bytes, fromServer), count > 0 else { return .incomplete }
           tally.messages += 1
           return .took(count)
+        }
+      }
+    }
+  }
+
+  /// The frames in a stream or a datagram, and the objects of the messages that they make.
+  private static func dnp3(_ input: Decoder.Input) -> Decoder {
+    Decoder(input: input) { _ in
+      { tally in
+        var sides = [DNP3Reassembler(), DNP3Reassembler()]
+        return { bytes, fromServer in
+          var read = 0
+          while case .frame(let frame) = DNP3Frame.parse(bytes.dropFirst(read)) {
+            read += frame.bytesConsumed
+            tally.messages += 1
+            if let message = sides[fromServer ? 1 : 0].add(frame) { keep(message.objects) }
+            if input == .stream { break }
+          }
+          return read > 0 ? .took(read) : .incomplete
         }
       }
     }
@@ -279,11 +298,22 @@ struct DecoderBenchmark {
     keep(message.sequence)
   }
   /// Keeps the optimizer from dropping a value that nobody reads.
-  @inline(never) private static func keep<T>(_ value: T) { withExtendedLifetime(value) {} }
+  @inline(never) static func keep<T>(_ value: T) { withExtendedLifetime(value) {} }
 
   private static func keyLog(_ record: ExpectedFlow) -> String { (record.keyLog ?? []).joined(separator: "\n") }
 
   static let decoders: [String: Decoder] = {
+    let managed = Decoder(input: .datagrams) { _ in
+      { tally in
+        { bytes, _ in
+          if let message = SNMPMessage.parse(bytes) {
+            keep(message.pdu?.bindings)
+            tally.messages += 1
+          }
+          return .took(bytes.count)
+        }
+      }
+    }
     struct TLS {
       var session: TLSSessionDecryptor
       var readers = [TLSHandshakeReader(), TLSHandshakeReader()]
@@ -299,6 +329,17 @@ struct DecoderBenchmark {
         return { bytes, fromServer in
           tally.messages += (try? connection.receive(bytes, fromServer: fromServer))?.count ?? 0
           return .took(bytes.count)
+        }
+      }
+    }
+    /// Elements up to the start of TLS, and then those inside it.
+    let xmpp = Decoder { _ in
+      { tally in
+        { bytes, _ in
+          guard case .token(let token, let size) = XMPPToken.read(bytes) else { return .incomplete }
+          tally.messages += 1
+          if case .open("proceed", _, _) = token { return .secures(size) }
+          return .took(size)
         }
       }
     }
@@ -359,6 +400,46 @@ struct DecoderBenchmark {
           }
         }
       },
+      "dnp3": dnp3(.stream), "dnp3-udp": dnp3(.datagrams),
+      "irc": Decoder { _ in
+        { tally in
+          { bytes, _ in
+            guard let end = bytes.firstIndex(of: 10) else { return .incomplete }
+            let message = IRCMessage.parse(String(decoding: bytes[..<end].dropLast(), as: UTF8.self))
+            keep(message?.directOffer)
+            tally.messages += 1
+            let size = bytes.distance(from: bytes.startIndex, to: end) + 1
+            return message?.number == 670 ? .secures(size) : .took(size)
+          }
+        }
+      },
+      "mqtt": Decoder { _ in
+        { tally in
+          var version: UInt8 = 4
+          return { bytes, _ in
+            guard let packet = MQTTPacket.parse(bytes) else { return .incomplete }
+            if let connect = packet.connect {
+              version = connect.version
+              keep(connect)
+            }
+            keep(packet.publish(version: version))
+            keep(packet.subscribe(version: version))
+            keep(packet.reason(version: version))
+            tally.messages += 1
+            return .took(packet.bytesConsumed)
+          }
+        }
+      },
+      // Only the start of a session has decoders. Pixels follow.
+      "rfb": message { bytes, _ in
+        if let version = RFBVersion.parse(bytes) {
+          keep(version)
+          return RFBVersion.size
+        }
+        keep(RFBServerInit.parse(bytes))
+        return bytes.count
+      },
+      "xmpp": xmpp, "xmpp-server": xmpp,
       "modbus": message { bytes, fromServer in
         guard let message = ModbusTCPMessage.parse(bytes) else { return nil }
         keep(message.body(isRequest: !fromServer))
@@ -390,6 +471,9 @@ struct DecoderBenchmark {
         keep(message.control?.variables)
         keep(message.authenticator)
       },
+      // HTTP with the files in it.
+      "ocsp": connection({ _ in FileExchanges() }) { ($0.receive($1, fromServer: $2) { $0.ocsp(at: $1) }, false) },
+      "pe": connection({ _ in FileExchanges() }) { ($0.receive($1, fromServer: $2) { $0.programs(at: $1) }, false) },
       "pop3": connection({ _ in POP3Connection() }) {
         let events = $0.receive($1, fromServer: $2)
         return (events.count, events.contains { if case .startTLS = $0 { true } else { false } })
@@ -402,6 +486,25 @@ struct DecoderBenchmark {
             tally.messages += 1
             if case .encryptionReply(true) = message { return .secures(count) }
             return .took(count)
+          }
+        }
+      },
+      "rdp": Decoder { _ in
+        { tally in
+          var reader = DecodeCoverage.DesktopReader()
+          return { bytes, fromServer in
+            guard let (message, step) = reader.next(bytes, fromServer) else { return .incomplete }
+            tally.messages += 1
+            if case .rdp(.data(_, true, let data)) = message { keep(RDPClientInfo(data)) }
+            return step
+          }
+        }
+      },
+      "rdpeudp": Decoder(input: .datagrams) { _ in
+        { tally in
+          { bytes, _ in
+            if RDPEUDPHandshake(bytes) != nil { tally.messages += 1 }
+            return .took(bytes.count)
           }
         }
       },
@@ -425,6 +528,8 @@ struct DecoderBenchmark {
           }
         }
       },
+      "radius": datagram(.radius, RADIUS.self) { keep($0.attributes.map(\.contents)) },
+      "radius-accounting": datagram(.radius, RADIUS.self) { keep($0.attributes.map(\.contents)) },
       "redis": message { bytes, fromServer in
         guard case .value(_, let count) = fromServer ? RESPFramer.parse(bytes) : RESPFramer.parseCommand(bytes).0
         else { return nil }
@@ -458,6 +563,7 @@ struct DecoderBenchmark {
         let events = $0.receive($1, fromServer: $2)
         return (events.count, events.contains { if case .startTLS = $0 { true } else { false } })
       },
+      "snmp": managed, "snmp-trap": managed,
       "ssh": connection({ SSHConnection(keyLog: .parse(keyLog($0))) }) { ($0.receive($1, fromServer: $2).count, false) },
       "syslog": datagram(.syslog, Syslog.self) { keep($0.contents) },
       "syslog-tcp": message { bytes, _ in
@@ -487,7 +593,7 @@ struct DecoderBenchmark {
         }
         return (found, false)
       },
-    ]
+    ].merging(remote) { $1 }.merging(peers) { $1 }
   }()
 }
 

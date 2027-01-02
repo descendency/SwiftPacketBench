@@ -92,8 +92,8 @@ private func script(
     for byte in packet.bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
     hash = (hash ^ packet.microsecond) &* 0x100_0000_01b3
   }
-  #expect(result.packets.count == 27330)
-  #expect(hash == 2_891_788_510_934_746_912)
+  #expect(result.packets.count == 4094)
+  #expect(hash == 1_896_364_114_293_738_972)
 }
 
 @Test func everyCaseBuilds() throws {
@@ -125,7 +125,7 @@ private func script(
 }
 
 @Test func coverageStaysHigh() throws {
-  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 4400)).stream
+  let stream = try generate(FlowStream(profile: profile("flows-coverage"), flows: 7600, seed: 2)).stream
   let missing = Dictionary(uniqueKeysWithValues: stream.coverage.rows.map { ($0.protocol, $0.missing) })
   let signatures = [
     "code.DSOTYPENI", "code.BADKEY", "code.BADTIME", "type.APL", "type.HIP", "opcode.STATUS",
@@ -186,7 +186,19 @@ private func script(
       "attribute.BGPsec_PATH", "attribute.ATTR_SET", "capability.bgpsec", "family.l2vpn-vpls",
       "family.ipv4-sr-policy", "session.tcp-md5", "session.tcp-ao",
     ])
+  #expect(missing["rdp"] == ["security.RDSTLS", "security.RDSAAD", "auth.Kerberos"])
+  #expect(missing["rdpeudp"] == ["session.tls", "session.dtls"])
   #expect(missing["modbus"] == ["session.tls"])
+  let dataSets = ["object.85:1", "object.86:1", "object.87:1", "object.88:1"]
+  #expect(missing["dnp3"] == dataSets + ["session.tls"])
+  #expect(missing["dnp3-udp"] == dataSets)
+  #expect(missing["ocsp"] == ["request.service-locator", "answer.archive-cutoff"])
+  #expect(missing["pe"] == [])
+  #expect(missing["mqtt"] == ["session.tls", "session.websocket"])
+  #expect(missing["rfb"] == ["encoding.zrle", "security.tls"])
+  #expect(missing["irc"] == ["session.implicit-tls"])
+  #expect(missing["xmpp"] == ["session.compression", "session.implicit-tls"])
+  #expect(missing["xmpp-server"] == ["session.implicit-tls"])
   #expect(
     missing["coap"].map { Set($0) } == [
       "option.Q-Block1", "option.Q-Block2", "session.multicast", "session.dtls", "option.OSCORE",
@@ -200,7 +212,26 @@ private func script(
       "close.AEAD_LIMIT_REACHED", "close.NO_VIABLE_PATH", "loss.retransmission",
       "path.preferred-address", "method.TRACE",
     ])
+  #expect(
+    missing["radius"] == ["message.Disconnect-Request", "message.CoA-Request", "session.tcp", "session.tls"])
+  #expect(missing["radius-accounting"] == [])
+  #expect(missing["snmp"] == ["session.tcp", "session.dtls"])
+  #expect(missing["snmp-trap"] == [])
   #expect(missing["tacacs"] == ["authentication.sendauth", "session.tls"])
+  #expect(
+    missing["telnet"] == [
+      "authentication.srp", "option.line-mode", "option.tn3270e", "session.starttls", "session.implicit-tls",
+    ])
+  #expect(missing["nfs"] == ["operation.LAYOUTGET", "session.callback", "operation.GETXATTR"])
+  for name in ["rlogin", "rsh", "portmapper", "portmapper-tcp", "mount", "nfs-udp"] { #expect(missing[name] == []) }
+  #expect(missing["netbios-ns"] == ["query.broadcast"])
+  #expect(missing["netbios-dgm"] == ["datagram.error", "datagram.fragments"])
+  #expect(missing["bittorrent"] == ["message.hash-request", "session.encrypted", "session.utp"])
+  #expect(missing["bittorrent-dht"] == ["reply.nodes6", "query.get", "query.put", "query.sample_infohashes"])
+  #expect(missing["bittorrent-tracker"] == ["reply.gzip", "session.udp"])
+  #expect(missing["gnutella"] == ["session.udp", "session.tls"])
+  #expect(missing["ncp"] == ["session.signed"])
+  for name in ["netbios-ssn", "ident", "finger"] { #expect(missing[name] == []) }
   #expect(
     missing["ldap"] == [
       "operation.transaction", "filter.absolute-true", "session.implicit-tls", "extended.cancel",

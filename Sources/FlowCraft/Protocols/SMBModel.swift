@@ -195,7 +195,7 @@ struct SMBModel: ProtocolModel {
   ]
 
   /// Copies a program to the administrative share, and opens the service manager that could start it.
-  static func deploy(_ program: Content, _ out: inout ConversationBuilder) throws {
+  static func deploy(_ program: Content, _ truth: String?, _ out: inout ConversationBuilder) throws {
     var session = Session(out)
     try session.negotiate()
     try session.login(user: "administrator")
@@ -204,6 +204,7 @@ struct SMBModel: ProtocolModel {
     var open = Session.Open()
     open.disposition = 2
     try session.run(session.create("update.exe", open, file: file))
+    session.programs[file] = truth
     try session.run(session.write(file, at: 0, program))
     try session.run(session.close(file))
     try session.disconnect()
@@ -228,6 +229,24 @@ struct SMBModel: ProtocolModel {
       let size = 3_000_000
       try read(&session, "holiday.mov", size, [(0, 65_536), (size - 65_536, 65_536), (4096, 8192), (1_000_000, 300_000)])
       session.out.cover("read.parts", "read.unordered")
+    },
+    share("read.program", 10) { session in
+      // Windows reads the headers first.
+      var program = WindowsProgram()
+      program.system = (10, 0)
+      let size = Int(session.out.number(10_000..<200_000))
+      let bytes = program.content(size, &session.out.rng)
+      let file = session.file()
+      var open = Session.Open()
+      open.size = size
+      try session.run(session.create("tools\\setup.exe", open, file: file))
+      session.programs[file] = program.truth
+      session.out.cover("create.open", "read.several")
+      for (place, count) in [(0, 4096), (4096, size - 4096)] {
+        try session.run(session.read(file, at: place, count, data: bytes.slice(place, count)))
+        if count > 65536 { session.out.cover("read.large") }
+      }
+      try session.run(session.close(file))
     },
     share("read.resumed", 10) { session in
       try read(&session, "setup.iso", 900_000, [(500_000, 200_000), (700_000, 200_000)])

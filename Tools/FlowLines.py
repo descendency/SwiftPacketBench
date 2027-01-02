@@ -11,6 +11,7 @@ import email.policy
 import hashlib
 import re
 
+import FlowContents
 import FlowSecrets
 from FlowSecrets import need
 
@@ -722,6 +723,8 @@ def transfer_record(flow):
     if text:
         side = "received_file" if flow.content[0][0] else "sent_file"
         fields[side] = " ".join([hashlib.sha256(text).hexdigest(), str(len(text)), *fields.values()])
+        if program := FlowContents.program(text)[0]:
+            fields["executable"] = program
     return {"kind": "ftp-data", "request": flow.file_name, "response": f"{len(text)} bytes", "outcome": "ok",
             **({"fields": fields} if fields else {})}
 

@@ -137,6 +137,8 @@ struct SMBSession {
   }
   private var moved: [[UInt8]: Moved] = [:]
   private var opened: [UInt8] = []
+  /// What the Windows programs say that a case moves.
+  var programs: [[UInt8]: String] = [:]
   private mutating func noteFile(_ call: Call) -> [String: String] {
     guard let handle = call.file else { return [:] }
     let file = handle == Self.any ? opened : handle
@@ -155,6 +157,7 @@ struct SMBSession {
       var fields = [String: String]()
       fields["received_file"] = file.read.text
       fields["sent_file"] = file.written.text
+      fields["executable"] = programs.removeValue(forKey: handle == Self.any ? opened : handle)
       return fields
     default: break
     }
@@ -503,6 +506,8 @@ struct SMBSession {
         SPNEGO.answer(answer), status == .success ? SPNEGO.accepted() : [], status,
         flags: kind == .guest ? 1 : isEmpty ? 2 : encrypts ? 4 : 0,
         detail: isEmpty ? nil : "\(ntlm.domain)\\\(name)", last: true, fresh: fresh)
+      let seen = ntlm.expected(isEmpty: isEmpty, accepted: !status.isError)
+      if isEncrypted { out.expectInside(seen) } else { out.expect(seen) }
       out.cover("login.ntlm")
       if kind == .guest && status == .success { out.cover("login.guest") }
       if isEmpty { out.cover("login.anonymous") }
@@ -770,7 +775,7 @@ struct NTLM {
   let key: [UInt8]
   private let clientChallenge: [UInt8]
   private let flags: UInt32
-  private let host: String
+  let host: String
   /// The key that the client chose, if it protects messages with it.
   private let chosen: [UInt8]
 

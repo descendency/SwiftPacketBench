@@ -7,6 +7,10 @@ enum CoverageRules {
 
   private static let twins = [
     "dns-tcp": "dns", "kerberos-udp": "kerberos", "h2": "http2", "sip-tcp": "sip", "syslog-tcp": "syslog",
+    "snmp-trap": "snmp",
+    "dnp3-udp": "dnp3",
+    "xmpp-server": "xmpp",
+    "portmapper-tcp": "portmapper", "nfs-udp": "nfs",
   ]
 
   /// The most exact rule, one for the behaviour itself or for its group, and the name that it
@@ -30,7 +34,7 @@ enum CoverageRules {
   }
   private static let loose: [String: Set<String>] = [
     "bgp": ["path", "family", "capability"], "sip": ["auth", "event", "registration"], "dhcp": ["exchange.unanswered"],
-    "modbus": ["diagnostic.restart"], "mysql": ["sql", "reply.rows", "reply.empty", "login.mysql_native_password"],
+    "modbus": ["diagnostic.restart", "registers"], "mysql": ["sql", "reply.rows", "reply.empty", "login.mysql_native_password"],
     "postgres": ["query.skipped", "session.dropped"], "http": ["conditional.etag", "cookies", "expect.continue", "range.single"],
     "smtp": ["content.text", "content.alternative", "code.220", "code.554", "extension.size"],
     "pop3": ["content.text", "content.alternative"],
@@ -39,27 +43,28 @@ enum CoverageRules {
     "ssh": ["channel.data", "kex.strict", "version.greeting"],
     "smb": ["create.directory", "create.new", "create.open", "info.disposition"],
     "ldap": ["session.dropped", "filter.equality", "filter.substrings", "bind", "search.attributes"],
+    "pe": ["system.old"],
     "quic": ["application.h3", "close.idle", "h3.MAX_PUSH_ID", "setting.unknown", "stream.push"],
   ]
 
-  private static func field(_ field: TransactionField, _ names: [String: String] = [:]) -> CoverageRule {
+  static func field(_ field: TransactionField, _ names: [String: String] = [:]) -> CoverageRule {
     .word([.field(field)], names)
   }
-  private static func detail(_ name: String, _ names: [String: String] = [:]) -> CoverageRule {
+  static func detail(_ name: String, _ names: [String: String] = [:]) -> CoverageRule {
     .word([.detail(name)], names)
   }
   /// A detail of the records whose request starts with a word.
   private static func detail(_ name: String, of start: String) -> CoverageRule {
     .record { $1.query?.hasPrefix(start) == true && $1.details[name].contains($0) }
   }
-  private static func request(_ names: [String: String] = [:]) -> CoverageRule { .word([.request], names) }
-  private static func response(_ names: [String: String] = [:]) -> CoverageRule { .word([.response], names) }
+  static func request(_ names: [String: String] = [:]) -> CoverageRule { .word([.request], names) }
+  static func response(_ names: [String: String] = [:]) -> CoverageRule { .word([.response], names) }
   /// A field with any value.
-  private static func any(_ field: TransactionField) -> CoverageRule { .test { $0.has(field) } }
-  private static func status(_ status: SwiftFlowCore.Transaction.Status) -> CoverageRule {
+  static func any(_ field: TransactionField) -> CoverageRule { .test { $0.has(field) } }
+  static func status(_ status: SwiftFlowCore.Transaction.Status) -> CoverageRule {
     .test { $0.records.contains { $0.status == status } }
   }
-  private static func says(_ place: RecordView.Place, _ text: String) -> CoverageRule {
+  static func says(_ place: RecordView.Place, _ text: String) -> CoverageRule {
     .test { $0.texts(place).contains { $0.contains(text) } }
   }
 
@@ -71,6 +76,17 @@ enum CoverageRules {
   }
   private static func dnsAnswers(_ accept: @escaping @Sendable ([String], SwiftFlowCore.Transaction) -> Bool) -> CoverageRule {
     .test { $0.records.contains { $0.response != nil && accept($0.dnsAnswers.map(\.typeName), $0) } }
+  }
+  /// Whether a holding register of Modbus has another value than when it was read before.
+  private static func hasNewValues(_ records: [SwiftFlowCore.Transaction]) -> Bool {
+    var known = [Int: Substring]()
+    for record in records.sorted(by: { $0.start < $1.start }) {
+      guard let first = record.fact("register").flatMap({ Int($0) }), let values = record.fact("values") else { continue }
+      for (number, value) in zip(first..., values.split(separator: ",")) {
+        if let old = known.updateValue(value, forKey: number), old != value { return true }
+      }
+    }
+    return false
   }
   /// The first word of a request.
   private static func command(_ accepts: (@Sendable (String) -> Bool)? = nil) -> CoverageRule {
@@ -116,13 +132,17 @@ enum CoverageRules {
     "websocket": .record { $1.type == "websocket" },
   ]
 
-  private static let table: [String: Rules] = [
+  private static let table: [String: Rules] = remote.merging(peers) { $1 }.merging([
+    "ocsp": FileRecords.ocspRules, "pe": FileRecords.programRules,
     "http": [
       "method": request(), "status": response(), "connection": .left(.sequence), "chunk": .left(.encoding),
       "body": .left(.encoding), "status.100": detail("interim"), "status.103": detail("interim"),
       "version.1.0": detail("version", ["1.0": "HTTP/1.0"]), "target.origin": target { $0.hasPrefix("/") },
       "target.absolute": target { $0.contains("://") }, "target.asterisk": target { $0 == "*" },
       "target.authority": .test { $0.texts(.request).contains { $0.hasPrefix("CONNECT ") } },
+      "auth.proxy": .test { view in
+        view.records.contains { $0.type == "ntlm" } && view.records.contains { $0.response?.hasPrefix("407") == true }
+      },
       "cookies": any(.httpCookie), "cors.preflight": .test { $0.has(detail: "cors") },
       "conditional.date": .test { !$0.words(.detail("conditional")).isDisjoint(with: ["if-modified-since", "if-unmodified-since"]) },
       "conditional.etag": .test { !$0.words(.detail("conditional")).isDisjoint(with: ["if-none-match", "if-match"]) },
@@ -326,6 +346,30 @@ enum CoverageRules {
       "accounting": request(), "body": .left(.encoding), "version": .left(.encoding), "connection": .left(.sequence),
       "authentication.abort": status(.unanswered),
     ],
+    "radius": [
+      "message": .word([.request, .response]), "login": detail("method", ["mac": "PAP"]), "exchange.unanswered": status(.unanswered),
+      "login.mac": .record { $1.query?.hasPrefix("Access-Request") == true && $1.details["service"] == ["Call-Check"] },
+      "exchange.retransmission": .left(.sequence), "message-authenticator": .record { $1.details["attribute"].contains("Message-Authenticator") },
+      "attribute.user": any(.radiusUser), "attribute.station": any(.radiusStation), "attribute.address": any(.radiusAddress),
+      "attribute.message": any(.radiusMessage), "attribute.vendor": .test { $0.has(detail: "vendor") },
+      "attribute.tunnel": any(.radiusTunnel), "attribute.connect-info": any(.radiusConnectInfo),
+      "attribute.vlan": detail("attribute", ["vlan": "Tunnel-Private-Group-ID"]),
+      "attribute.ipv6-nas": detail("attribute", ["ipv6-nas": "NAS-IPv6-Address"]),
+      "attribute.ipv6-address": detail("attribute", ["ipv6-address": "Framed-IPv6-Address"]),
+    ],
+    "radius-accounting": [
+      "message": .word([.request, .response]), "status": request(), "cause": detail("terminateCause"),
+      "exchange.unanswered": status(.unanswered), "exchange.retransmission": .left(.sequence),
+      "counter.gigawords": detail("attribute", ["gigawords": "Acct-Input-Gigawords"]),
+    ],
+    "snmp": [
+      "version": field(.snmpVersion), "operation": request(), "request.several-names": .record { $1.query?.hasSuffix(" more") == true },
+      "exception": detail("exception"), "error": response(), "value": .left(.encoding), "security": detail("security"),
+      "engine.discovery": detail("report", ["discovery": "usmStatsUnknownEngineIDs"]), "report": detail("report"),
+      "auth": .left(.key), "privacy": .left(.key), "encoding": .left(.encoding), "trap": detail("trap"),
+      "trap.enterprise": .record { $1.details["trap"].contains { $0.hasPrefix("1.3.6.1.4.1.") } },
+      "exchange.unanswered": status(.unanswered), "exchange.retransmission": .left(.sequence),
+    ],
     "redis": [
       "command": command(), "error": response(), "request.inline": .left(.encoding),
       "request.pipelined": .left(.sequence), "session.dropped": status(.unanswered), "session.blocked": .left(.sequence),
@@ -433,6 +477,7 @@ enum CoverageRules {
         $0.texts(.request).contains { $0.hasPrefix("End-of-RIB") }
       },
     ],
+    "mqtt": messaging["mqtt"]!, "rfb": messaging["rfb"]!, "irc": messaging["irc"]!, "xmpp": messaging["xmpp"]!,
     "modbus": [
       "function": field(.modbusFunction),
       "function.user-defined": .test { $0.texts(.field(.modbusFunction)).contains { $0.hasPrefix("FUNCTION_") } },
@@ -450,6 +495,31 @@ enum CoverageRules {
         "bus-overruns": "Return Bus Character Overrun Count", "clear-overrun": "Clear Overrun Counter",
       ]), "exception": response(), "session": .left(.sequence),
       "session.unanswered": status(.unanswered), "interface.canopen": detail("interface", ["canopen": "CANopen"]),
+      "registers.changed": .test { hasNewValues($0.records) }, "registers.written": .left(.sequence),
+    ],
+    // Its objects, indications and commands are details with the same names.
+    "dnp3": [
+      "function": .record { value, record in record.facts.contains { $0["function"] == value } },
+      "function.unknown": .test { $0.texts(.field(.dnp3Function)).contains { $0.hasPrefix("FUNCTION_") } },
+      "function.CONFIRM": .left(.sequence), "status": response(), "qualifier": .left(.encoding), "link": .left(.sequence),
+      "message": .left(.encoding), "session": .left(.sequence), "session.unanswered": status(.unanswered),
+      "session.broadcast": .test { $0.texts(.field(.dnp3Outstation)).contains { Int($0)! >= 0xfffd } },
+      "session.several-stations": .test { Set($0.texts(.field(.dnp3Outstation)).filter { Int($0)! < 0xfffd }).count > 1 },
+    ],
+    "rdp": [
+      "request.cookie": any(.rdpCookie), "request.old-client": .record { $1.type == "rdp" && $1.query != nil && $1.details["offer"].isEmpty },
+      "security": field(.rdpSecurity),
+      "failure": response(), "result": response(), "credssp": response(), "session.unanswered": status(.unanswered),
+      "client.minimal": .record { $1.buffers[.rdpClientName] != nil && $1.details["color-depth"].isEmpty },
+      "client.monitors": .test { $0.has(detail: "monitors") }, "client.redirected-session": .test { $0.has(detail: "session") },
+      "client.product-id": .test { $0.has(detail: "product-id") }, "method": field(.rdpEncryption), "level": field(.rdpEncryption),
+      "login.shell": .test { $0.has(detail: "shell") }, "session.tls": .test { $0.records.contains { $0.type == "tls" } },
+      "session.credssp": .test { $0.has(detail: "auth") }, "session": .left(.sequence),
+    ],
+    "rdpeudp": [
+      "handshake.repeated": .left(.sequence), "handshake.unanswered": status(.unanswered), "data": .left(.encoding),
+      "handshake.cookie-hash": .left(.encoding), "handshake.smaller-datagrams": .left(.encoding),
+      "handshake.downgrade": .record { $1.status == .ok && $1.details["client-version"] != $1.details["server-version"] },
     ],
     "coap": [
       "method": request(), "code": response(), "option.Uri-Host": any(.coapHost), "token": .left(.encoding),
@@ -463,5 +533,5 @@ enum CoverageRules {
         "cbor": "application/cbor", "senml+json": "application/senml+json", "senml+cbor": "application/senml+cbor",
       ]),
     ],
-  ]
+  ]) { $1 }
 }

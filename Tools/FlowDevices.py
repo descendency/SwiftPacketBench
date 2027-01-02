@@ -149,6 +149,27 @@ def modbus_answer(ask, reply, seen):
         seen.add("interface.canopen")
 
 
+def modbus_registers(asked):
+    """What the reads of holding registers show about their values."""
+    seen, known, written = set(), {}, {}
+    for body, unit, reply in asked:
+        if reply is None or reply[0] not in (3, 6, 16):
+            continue
+        start = int.from_bytes(body[1:3], "big")
+        data = {3: reply[2:], 6: body[3:], 16: body[6:]}[reply[0]]
+        for place, (value,) in enumerate(struct.iter_unpack("!H", data), start):
+            key = unit, place
+            if reply[0] != 3:
+                written[key] = value
+                continue
+            if known.get(key, value) != value:
+                seen.add("registers.changed")
+                if written.get(key) == value:
+                    seen.add("registers.written")
+            known[key] = value
+    return seen
+
+
 def check_modbus(flow, _):
     def size(data):
         if len(data) < 6:
@@ -191,6 +212,7 @@ def check_modbus(flow, _):
                 seen.add("exception." + EXCEPTIONS[body[1]])
             else:
                 modbus_answer(entry[0], body, seen)
+    seen |= modbus_registers(asked)
     found = []
     for body, unit, reply in asked:
         fields = {"function": FUNCTIONS.get(body[0], f"FUNCTION_{body[0]}"), "unit": unit}

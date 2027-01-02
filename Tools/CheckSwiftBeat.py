@@ -5,8 +5,11 @@ Usage: CheckSwiftBeat.py swift-packet-bench swiftbeat [--count N] [--seed N]
 
 Runs `swiftbeat logs` on example captures, with and without the keys of their encrypted connections,
 and checks conn.log, http.log, dns.log, ssl.log, x509.log, ssh.log, quic.log and the logs with a line
-for each command field by field. files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
+for each command field by field. ocsp.log and pe.log are compared in the same way.
+files.log must have every file of mail, FTP, SMB and SSH. In weird.log, a gap must belong to a connection that lost bytes, and valid traffic must have no other
 entry. The EVE file must have the same records as these logs.
+Zeek's logs of industrial networks, `dnp3`, `known_modbus` and `modbus_register_change`, are compared with
+what ZeekIndustrial.py reads in a capture.
 Differences are grouped by kind, and give exit status 1.
 """
 
@@ -19,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 
+import ZeekIndustrial
+
 EPOCH = 1_700_000_000
 STATES = {
     "closed": "SF", "closedByServer": "SF", "reset": "RSTO", "resetByServer": "RSTR",
@@ -27,12 +32,21 @@ STATES = {
 COMMANDS = {
     "smtp": "smtp", "imap": "imap", "pop3": "pop3", "ftp": "ftp", "smb": "smb", "krb5": "kerberos", "ldap": "ldap",
     "mysql": "mysql", "pgsql": "postgresql", "redis": "redis"} | {
-    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp")} | {
+    name: name for name in ("sip", "dhcp", "ntp", "syslog", "coap", "modbus", "bgp", "tacacs", "websocket", "sftp",
+                            "telnet", "rlogin", "rsh", "portmapper", "mount", "nfs", "rpc",
+                            "netbios", "ident", "finger", "bittorrent", "gnutella", "ncp")} | {
+    name: name for name in ("radius", "snmp", "ntlm", "mqtt", "rfb", "irc", "xmpp", "rdp", "rdpeudp")} | {"irc-dcc-data": "irc_dcc_data"} | {
     f"{first}-{second}": f"{first}_{second}"
-    for first, second in (("ftp", "data"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
+    for first, second in (("ftp", "data"), ("bittorrent", "tracker"), ("ssh", "auth"), ("ssh", "channel"), ("ssh", "forward"))}
 # The columns of files.log differ by protocol only in `source`. HTTP has no expected files.
-FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP")
-LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", *COMMANDS.values())
+FILE_SOURCES = ("SMTP", "IMAP", "POP3", "SMB", "FTP-DATA", "SSH", "SFTP", "IRC_DATA")
+LOGS = ("http", "dns", "ssl", "x509", "ssh", "quic", "ocsp", *COMMANDS.values())
+OCSP_COLUMNS = ("method", "status", "hash_algorithm", "issuer_name_hash", "issuer_key_hash", "serial", "cert_status",
+                "revoke_time", "revoke_reason", "this_update", "next_update", "produced_at", "responder")
+PROGRAM_TRAITS = {"exe": "is_exe", "dll": "is_dll", "64bit": "is_64bit", "aslr": "uses_aslr", "dep": "uses_dep",
+                  "integrity": "uses_code_integrity", "seh": "uses_seh"}
+PROGRAM_TABLES = {"exports": "has_export_table", "imports": "has_import_table", "certificates": "has_cert_table",
+                  "debug": "has_debug_data", "dotnet": "is_dotnet"}
 TACACS_SECRET = "bench-secret"
 
 
@@ -127,8 +141,8 @@ def check_connection(flow, records, has_keys, row, differences):
         return
     # Every protocol names a service, such as SMTP and then TLS after STARTTLS.
     names = ["ssl" if item["kind"] == "tls" else "ssh" if item["kind"].startswith("ssh-") else item["kind"]
-             for item in records]
-    # TLS comes first, unless the protocol began without it.
+             for item in records if item["kind"] not in ("rdp", "rdpeudp") or item["outcome"] != "unanswered"]
+    # RDP needs an answer to be a service. TLS comes first, unless the protocol began without it.
     if "ssl" in names and names[0] in ("http2", "http"):
         names.insert(0, "ssl")
     # A database that switches to TLS at once has no record of its own without keys.
@@ -183,6 +197,25 @@ def check_rows(log, flow, expected, found, differences):
         differences.add(f"{log}.log extra record", flow, None, row)
 
 
+def ocsp_row(text):
+    """A row of ocsp.log from the truth."""
+    row = dict(zip(OCSP_COLUMNS, text.split(" ", len(OCSP_COLUMNS) - 1)))
+    return {name: None if value == "-" else int(value) if name.endswith(("_time", "_update", "_at")) else value
+            for name, value in row.items()}
+
+
+def program_row(text):
+    """A row of pe.log from the truth."""
+    machine, compiled, system, subsystem, traits, tables, sections = text.split(" ", 6)
+    is_whole = system != "-"
+    row = {"machine": machine, "compile_ts": int(compiled), "os": system if is_whole else None,
+           "subsystem": subsystem if is_whole else None, "section_names": [] if sections == "-" else sections.split(",")}
+    for names, values in ((PROGRAM_TRAITS, traits), (PROGRAM_TABLES, tables)):
+        row |= {column: name in values.split(",") if is_whole or name in ("exe", "dll") else None
+                for name, column in names.items()}
+    return row
+
+
 def expected_rows(flow, records):
     """The rows of every log that a flow must give, by log."""
     rows = collections.defaultdict(list)
@@ -198,6 +231,8 @@ def expected_rows(flow, records):
                 if name in ("sent_file", "received_file"):
                     row["is_orig"] = name == "sent_file"
                 rows["files"].append(row)
+        rows["ocsp"] += [ocsp_row(text) for text in filter(None, values.pop("ocsp", "").split("; "))]
+        rows["pe"] += [program_row(text) for text in filter(None, values.pop("executable", "").split("; "))]
         values.pop("orig_bytes", None)
         values.pop("resp_bytes", None)
         request, response = item.get("request") or "", item.get("response") or ""
@@ -221,6 +256,8 @@ def expected_rows(flow, records):
                 rows["x509"].append({f"certificate.{name}": values[name] for name in ("subject", "issuer")})
             rows[kind].append({name: values.get(name) for name in LOGGED[kind]} if values else {})
         elif kind in COMMANDS:
+            if kind == "rdp" and values.pop("certificate", None):
+                rows["x509"].append({f"certificate.{name}": values.pop(name) for name in ("subject", "issuer")})
             row = {name: item.get(name) for name in ("request", "response", "outcome")}
             rows[COMMANDS[kind]].append(row | {name: values[name] for name in values if name != "preliminary"})
     return rows
@@ -294,7 +331,7 @@ def check_eve(events, logs, differences):
 def compare(truth, folder, has_keys):
     flows = read(truth)
     differences = Differences()
-    logs = {name: read(folder / f"{name}.log") for name in ("conn", *LOGS, "files", "weird")}
+    logs = {name: read(folder / f"{name}.log") for name in ("conn", *LOGS, "files", "pe", "weird")}
     check_eve(read(folder / "eve.json"), logs, differences)
     connections = collections.defaultdict(list)
     for row in sorted(logs["conn"], key=lambda row: row["ts"]):
@@ -307,6 +344,9 @@ def compare(truth, folder, has_keys):
     for row in logs["files"]:
         if row["source"] in FILE_SOURCES:
             files[row["conn_uid"]].append(row)
+    programs = collections.defaultdict(list)
+    for row in logs["pe"]:
+        programs[row["conn_uid"]].append(row)
     weird = collections.defaultdict(list)
     for row in logs["weird"]:
         weird[row.get("uid")].append(row)
@@ -352,6 +392,7 @@ def compare(truth, folder, has_keys):
         for log in LOGS:
             check_rows(log, flow, wanted[log], mine[log], differences)
         check_rows("files", flow, wanted["files"], files.pop(uid, []), differences)
+        check_rows("pe", flow, wanted["pe"], programs.pop(uid, []), differences)
     unmatched = {"name": "none", "id": "-"}
     for row in (row for rows in connections.values() for row in rows):
         differences.add("conn.log extra record", unmatched, None, row)
@@ -443,6 +484,39 @@ def check_exports(options, path, folder):
     return len(found)
 
 
+def check_industrial(options, root, folder):
+    """Compare Zeek's logs of DNP3 and Modbus with the messages in a capture, and return the number of rows."""
+    profile = json.loads((root / "flows-coverage.json").read_text())
+    profile["services"] = [service for service in profile["services"] if service["name"] in ("modbus", "dnp3", "dnp3-udp")]
+    path, capture, logs = folder / "industrial.json", folder / "industrial.pcap", folder / "industrial"
+    path.write_text(json.dumps(profile))
+    subprocess.run([options.bench, "flows", "--profile", path, "--count", "1200", "--seed", options.seed, capture],
+                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([options.swiftbeat, "logs", "-r", capture, "--layout", "zeek", "--log-dir", logs, "--json"],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    known, changes = ZeekIndustrial.modbus_rows(capture)
+    messages = ZeekIndustrial.dnp3_rows(capture)
+    capture.unlink()
+    names = lambda row: (row["host"], row["device_type"])
+    found = sorted(map(names, read(logs / "known_modbus.log")))
+    if not known or found != sorted(map(names, known)):
+        return f"known_modbus.log has {len(found)} rows instead of {len(known)}, or others"
+    order = lambda row: (row[0], row[1], row[2].get("register", 0))
+    for log, wanted in (("dnp3", messages), ("modbus_register_change", changes)):
+        rows = [(((row["id.orig_h"], row["id.orig_p"]), (row["id.resp_h"], row["id.resp_p"])), row["ts"], row)
+                for row in read(logs / f"{log}.log")]
+        if not wanted or len(rows) != len(wanted):
+            return f"{log}.log has {len(rows)} rows instead of {len(wanted)}"
+        for (ends, time, row), (others, moment, expected) in zip(sorted(rows, key=order), sorted(wanted, key=order)):
+            for name, value in expected.items():
+                seen = row.get(name)
+                if seen != value and not (name == "delta" and seen is not None and abs(seen - value) < 5e-6):
+                    return f"{log}.log {name} is {seen}, expected {value} in {ends}"
+            if ends != others or abs(time - moment) > 2e-6:
+                return f"{log}.log has a row at {time} for {ends}, expected {moment} for {others}"
+    return len(known) + len(messages) + len(changes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bench")
@@ -509,6 +583,9 @@ def main():
             result = check_exports(options, path, pathlib.Path(name))
             failed |= isinstance(result, str)
             print(f"{path.stem}: {result if isinstance(result, str) else f'all {result} records match'}")
+        result = check_industrial(options, root, pathlib.Path(name))
+        failed |= isinstance(result, str)
+        print(f"industrial logs of Zeek: {result if isinstance(result, str) else f'all {result} rows match'}")
     sys.exit(failed)
 
 

@@ -11,9 +11,15 @@ PyMySQL and aiocoap.
 
 Checksums, TCP numbering and totals are recomputed here. h11 parses HTTP and dnspython parses DNS.
 FlowLines.py reads mail and FTP. FlowDirectory.py reads SMB, LDAP, Kerberos and TACACS+.
+FlowContents.py reads Windows programs and OCSP messages.
 FlowWeb.py reads HTTP/2, and FlowQUIC.py reads QUIC with HTTP/3.
 FlowDatabase.py reads Redis, MySQL and PostgreSQL.
-FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP.
+FlowDevices.py reads NTP, syslog, SIP, DHCP, BGP, Modbus and CoAP. FlowIndustrial.py reads DNP3.
+FlowAccess.py reads RADIUS, SNMP and NTLM logins.
+FlowMessaging.py reads MQTT, RFB, IRC with its files, and XMPP.
+FlowRDP.py reads RDP over TCP and UDP.
+FlowRemote.py reads Telnet, rlogin, rsh, the port mapper, MOUNT and NFS.
+FlowPeers.py reads NetBIOS, Ident, Finger, BitTorrent, Gnutella and NCP.
 FlowTCP.py follows lost, repeated and late segments.
 FlowSecrets.py decrypts TLS and SSH with the logged secrets, and checks each Finished message.
 Every behaviour that a flow claims must be visible in its bytes.
@@ -21,6 +27,7 @@ Every behaviour that a flow claims must be visible in its bytes.
 
 import base64
 import collections
+import concurrent.futures
 import filecmp
 import gzip
 import hashlib
@@ -40,14 +47,23 @@ import dns.message
 import dns.rdatatype
 import h11
 
+import FlowAccess
 import FlowDatabase
 import FlowDevices
 import FlowDirectory
+import FlowIndustrial
 import FlowLines
+import FlowMessaging
 import FlowQUIC
+import FlowRDP
+import FlowPeers
+import FlowRemote
 import FlowSecrets
 import FlowTCP
+import FlowContents
 import FlowWeb
+
+FlowDevices.READERS.update(FlowAccess.READERS)
 
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
 
@@ -315,6 +331,7 @@ def check_http(flow, client, server, marks):
             tunnel = None
     place = 0
     starts = []
+    logins = FlowAccess.WebLogins(flow.truth.get("keyLog", []))
     for number, (request, body, complete, _) in enumerate(requests):
         method, target = request.method.decode(), request.target.decode()
         headers = fields(request.headers)
@@ -347,6 +364,10 @@ def check_http(flow, client, server, marks):
             "outcome": "error" if final.status_code >= 400 else "ok",
             "fields": {column: headers[name] for name, column in (("host", "host"), ("user-agent", "user_agent"))
                        if name in headers}})
+        transactions[-1]["fields"] |= FlowContents.exchange(
+            seen, number, method, target, headers, body, final.status_code, answer, payload)
+        if login := logins.note(seen, headers, answer, final.status_code):
+            transactions.append(login)
         if final.status_code == 101:
             check_websocket(headers, answer, tunnel, rest)
             transactions.append(FlowWeb.socket_record(target))
@@ -611,6 +632,7 @@ def verify(capture, truth_path):
                 f"Flow {truth['id']} ({truth['name']}): {type(error).__name__}: {error}") from error
     try:
         FlowLines.check_transfers(flows)
+        FlowMessaging.check_offers(flows)
     except FlowSecrets.Bad as error:
         raise Mismatch(str(error)) from error
     lines = [f"{len(flows)} flows and {count} packets match: "
@@ -661,13 +683,32 @@ def check_flow(flow, proven):
     elif truth.get("protocol") in ("redis", "mysql", "postgres") and (client or server):
         kind = truth["protocol"]
         seen, found = FlowDatabase.check_database(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("rdp", "rdpeudp") and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRDP.check_desktop(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") in FlowDevices.READERS and (
             client or server or truth["transport"] == "udp"):
         kind = truth["protocol"]
         seen, found = FlowDevices.check_device(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowIndustrial.READERS and (
+            client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowIndustrial.check_industrial(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowMessaging.READERS and (client or server):
+        kind = truth["protocol"]
+        seen, found = FlowMessaging.check_messaging(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowRemote.CHECKS and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowRemote.check_remote(kind, flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in FlowPeers.CHECKS and (client or server or truth["transport"] == "udp"):
+        kind = truth["protocol"]
+        seen, found = FlowPeers.check_peers(kind, flow, truth.get("keyLog", []))
     elif truth.get("protocol") == "ftp-data":
         kind = "ftp-data"
         seen, found = set(), FlowLines.check_data(flow, truth.get("keyLog", []))
+    elif truth.get("protocol") in ("ocsp", "pe") and client:
+        kind = truth["protocol"]
+        seen, found = check_http(flow, client, server, marks)
     elif "http" in kinds:
         kind = "http"
         seen, found = check_http(flow, client, server, marks)
@@ -679,10 +720,16 @@ def check_flow(flow, proven):
         check(not truth["behaviours"], "behaviours without a transaction")
         return "transport only"
     found, opened = FlowSecrets.views(found)
+    if not truth.get("protocol") and not any("fields" in item for item in truth["transactions"]):
+        # The author of a script may leave out the fields.
+        found, opened = ([{name: item[name] for name in item if name != "fields"} for item in items] for items in (found, opened))
     for items, wanted in ((found, truth["transactions"]), (opened, truth.get("decrypted"))):
         if wanted is None:
             check(opened == found or "keyLog" not in truth, f"no expectations for the secrets, which show {opened}")
         else:
+            if truth.get("scripted") and not any("fields" in item for item in wanted):
+                # A script need not name the fields.
+                items = [{name: item[name] for name in item if name != "fields"} for item in items]
             check(order(items) == order(wanted),
                   f"transactions are {[item for item in items if item not in wanted]}, "
                   f"expected {[item for item in wanted if item not in items]}")
@@ -740,25 +787,30 @@ def examples(bench):
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         runs = {
-            "coverage": ["--profile", root / "flows-coverage.json", "--count", "4400"],
+            "coverage": ["--profile", root / "flows-coverage.json", "--count", "7600"],
             "office": ["--profile", root / "flows-office.json", "--count", "5000",
                        "--script", root / "flows-script.json"],
             "loss": ["--profile", root / "flows-loss.json", "--count", "4000",
                      "--script", root / "flows-loss-script.json"],
             "small": ["--profile", root / "flows-coverage.json", "--count", "150", "--seed", "3"],
         }
-        for run, options in runs.items():
-            pairs = []
-            for copy in "ab":
-                capture, truth = folder / f"{run}{copy}.pcap", folder / f"{run}{copy}.jsonl"
-                subprocess.run([bench, "flows", *options, "--truth", truth, capture], check=True,
-                               stdout=subprocess.DEVNULL)
-                pairs.append((capture, truth))
-            check(all(filecmp.cmp(a, b, shallow=False) for a, b in zip(*pairs)),
-                  "the same seed gave different files")
-            print(f"{run}: " + "\n".join(verify(*pairs[0])))
-            if run == "small":
-                print(damage(*pairs[0], folder))
+        with concurrent.futures.ProcessPoolExecutor(len(runs)) as pool:
+            for text in pool.map(example, *zip(*[(bench, folder, run, options) for run, options in runs.items()])):
+                print(text)
+
+
+def example(bench, folder, run, options):
+    """Generate one example twice and check it. Examples run at the same time."""
+    pairs = []
+    for copy in "ab":
+        capture, truth = folder / f"{run}{copy}.pcap", folder / f"{run}{copy}.jsonl"
+        subprocess.run([bench, "flows", *options, "--truth", truth, capture], check=True,
+                       stdout=subprocess.DEVNULL)
+        pairs.append((capture, truth))
+    check(all(filecmp.cmp(a, b, shallow=False) for a, b in zip(*pairs)),
+          "the same seed gave different files")
+    text = f"{run}: " + "\n".join(verify(*pairs[0]))
+    return text + "\n" + damage(*pairs[0], folder) if run == "small" else text
 
 
 def main():

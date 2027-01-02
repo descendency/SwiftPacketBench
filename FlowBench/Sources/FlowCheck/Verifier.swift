@@ -288,6 +288,11 @@ final class Verifier: @unchecked Sendable {
             report("\(match.expected.name) flow \(match.expected.id): \(item.kind) has the file \(file), expected none")
           }
         }
+        for name in ["ocsp", "executable"] where item.fields?[name] == nil {
+          if let seen = Self.field(name, of: twin) {
+            report("\(match.expected.name) flow \(match.expected.id): \(item.kind) \(name) is \(seen), expected none")
+          }
+        }
         if ["smtp", "imap", "pop3"].contains(item.kind) {
           let count = (item.fields?["message_file"] == nil ? 0 : 1) + (item.fields?["attachments"].map { $0.components(separatedBy: ", ").count } ?? 0)
           if twin.files.count != count {
@@ -322,16 +327,57 @@ final class Verifier: @unchecked Sendable {
       "message": .syslogMessage,
     ],
     "coap": ["host": .coapHost, "content_format": .coapContentFormat],
+    "mqtt": ["client_id": .mqttClientID, "user": .mqttUser, "version": .mqttVersion, "topic": .mqttTopic],
+    "rfb": [
+      "client_version": .rfbClientVersion, "server_version": .rfbServerVersion, "security": .rfbSecurity,
+      "desktop": .rfbDesktop,
+    ],
+    "irc": [
+      "command": .ircCommand, "nick": .ircNick, "user": .ircUser, "target": .ircTarget, "arg": .ircFilename,
+      "data_channel": .ircDataEndpoint,
+    ],
+    "irc-dcc-data": ["arg": .ircFilename],
+    "xmpp": ["from": .xmppFrom, "to": .xmppTo],
     "modbus": ["function": .modbusFunction, "unit": .modbusUnit],
+    "dnp3": ["function": .dnp3Function, "master": .dnp3Master, "outstation": .dnp3Outstation],
+    "rdp": [
+      "cookie": .rdpCookie, "security": .rdpSecurity, "client_name": .rdpClientName, "client_build": .rdpClientBuild,
+      "encryption": .rdpEncryption, "user": .rdpUser,
+    ],
     "bgp": ["as": .bgpAS, "peer_as": .bgpPeerAS, "reason": .bgpReason],
+    "radius": [
+      "user": .radiusUser, "station": .radiusStation, "framed_addr": .radiusAddress, "tunnel_client": .radiusTunnel,
+      "connect_info": .radiusConnectInfo, "reply_msg": .radiusMessage, "nas": .radiusNAS, "session": .radiusSession,
+    ],
+    "snmp": [
+      "version": .snmpVersion, "community": .snmpCommunity, "user": .snmpUser, "operation": .snmpOperation,
+      "object": .snmpObject, "display_string": .snmpDescription,
+    ],
+    "ntlm": [
+      "user": .ntlmUser, "domain": .ntlmDomain, "host": .ntlmWorkstation, "target": .ntlmTargetName, "server": .ntlmServer,
+    ],
     "tacacs": [
       "user": .tacacsUser, "port": .tacacsPort, "remote_addr": .tacacsRemoteAddress, "command": .tacacsCommand,
       "message": .tacacsMessage,
     ],
+    "telnet": ["user": .loginUser, "terminal": .loginTerminal],
+    "rlogin": ["user": .loginUser, "client_user": .loginClientUser, "terminal": .loginTerminal],
+    "rsh": ["user": .loginUser, "client_user": .loginClientUser, "command": .loginCommand],
+    "portmapper": ["version": .rpcVersion, "program": .rpcProgram, "user": .rpcUser, "host": .rpcHost],
+    "rpc": ["version": .rpcVersion, "program": .rpcProgram, "user": .rpcUser, "host": .rpcHost],
+    "mount": ["version": .rpcVersion, "path": .rpcPath, "user": .rpcUser, "host": .rpcHost],
+    "nfs": ["version": .rpcVersion, "path": .rpcPath, "user": .rpcUser, "host": .rpcHost],
+    "netbios": ["source": .netbiosSource, "destination": .netbiosDestination],
+    "ident": ["user": .identUser, "system": .identSystem],
+    "finger": ["user": .fingerUser, "host": .fingerHost],
+    "bittorrent": ["info_hash": .bitTorrentHash, "peer": .bitTorrentPeer, "client": .bitTorrentClient],
+    "bittorrent-tracker": ["info_hash": .bitTorrentHash, "peer": .bitTorrentPeer, "client": .bitTorrentClient],
+    "gnutella": ["user_agent": .gnutellaAgent, "search": .gnutellaQuery],
+    "ncp": ["function": .ncpFunction, "user": .ncpUser],
   ]
 
   /// The types whose truth records name every file.
-  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data"]
+  private static let namesFiles: Set<String> = ["smb", "ssh-channel", "sftp", "ftp-data", "irc-dcc-data"]
   private static func file(_ fromClient: Bool, of found: SwiftFlowCore.Transaction) -> String? {
     found.files.first { $0.fromClient == fromClient }.map { file in
       let seen = file.missingBytes.map { "\(file.totalBytes - $0)/" } ?? ""
@@ -347,6 +393,8 @@ final class Verifier: @unchecked Sendable {
     case "attachments":
       found.files.filter { $0.name != nil }.map { "\($0.sha256) \($0.totalBytes) \($0.name ?? "")" }
         .joined(separator: ", ")
+    case "ocsp": FileRecords.ocsp(found)
+    case "executable": FileRecords.program(found)
     case "sent_file": file(true, of: found)
     case "received_file": file(false, of: found)
     case "server_name": found.bufferText(.tlsSni)

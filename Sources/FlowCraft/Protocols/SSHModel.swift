@@ -40,6 +40,7 @@ struct SSHModel: ProtocolModel {
       $0.activities = [.shell]
     },
     recipe("sftp.read", 100) { $0.activities = [.sftpRead] },
+    recipe("sftp.read.program", 10) { $0.activities = [.sftpReadProgram] },
     recipe("sftp.write", 80) { $0.activities = [.sftpWrite] },
     recipe("sftp.read.resumed", 10) { $0.activities = [.sftpReadResumed] },
     recipe("sftp.read.unordered", 30) { $0.activities = [.sftpReadUnordered] },

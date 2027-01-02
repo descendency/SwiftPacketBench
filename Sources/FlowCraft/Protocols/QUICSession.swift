@@ -28,6 +28,7 @@ struct QUICOptions {
   var clientID = 0
   var alpn = "h3"
   var key = Certificate.Key.p256
+  var stapled = false
   var datagrams = false
   /// The limits that the server gives.
   var data = 1_048_576
@@ -664,7 +665,15 @@ struct QUICSession {
       hidden = [
         "certificate": hex(Fingerprint.sha256(chain[0])), "subject": "CN=\(host)", "issuer": "CN=\(leaf.issuer)",
       ]
-      flight += Self.message(11, [0] + vector24(chain.flatMap { vector24($0) + [0, 0] }))
+      var extra = [UInt8]()
+      if options.stapled {
+        let (bytes, truth) = Certificate.staple(chain, issuer: leaf.issuer, &out.rng)
+        extra = Self.ext(5, [1] + vector24(bytes))
+        hidden["ocsp"] = truth
+        out.cover("certificate.ocsp-stapling")
+      }
+      flight += Self.message(
+        11, [0] + vector24(chain.enumerated().flatMap { vector24($1) + vector16($0 == 0 ? extra : []) }))
       let scheme: [UInt8] = options.key == .p256 ? [4, 3] : [8, 4]
       flight += Self.message(15, scheme + vector16(Certificate.signature(options.key, &out.rng)))
     }
